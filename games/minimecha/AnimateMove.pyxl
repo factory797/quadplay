@@ -72,7 +72,7 @@ const sprite = ASSETS["mechs_" + piece.player_index + "_sprite"][piece.type]
 
 if piece.board_pos:
     // Scale the movement so that Y movement is slower, faking perspective
-    const frames = ⌈ ‖piece.board_pos - end_board_pos‖ * max_component(SPACE_SIZE) / MOVE_SPEED ⌉
+    const frames = ⌈ ‖piece.board_pos - end_board_pos‖ * max_value(SPACE_SIZE) / MOVE_SPEED ⌉
 
     const start3D = xyz(piece.board_pos * SPACE_SIZE, piece.board_pos.y + 1)
     const end3D = xyz(end_board_pos * SPACE_SIZE, end_board_pos.y + 1)

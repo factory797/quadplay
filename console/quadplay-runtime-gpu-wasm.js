@@ -27,7 +27,7 @@ var $gpu_clear, $gpu_clear_spritesheet, $pset, $hline, $vline, $line, $sprite_bl
 // Memory is created here instead of exported by the module so that
 // the shared flag can be chosen at run time. 256 pages = 16 MB
 // initial, 4096 pages = 256 MB maximum, matching --max-memory in
-// _dev/makeGPU.
+// the GPU build script.
 function $gpu_load() {
     $gpu_shared_output = $is_web_worker && self.crossOriginIsolated;
     $gpu_memory = new WebAssembly.Memory({initial: 256, maximum: 4096, shared: $gpu_shared_output});

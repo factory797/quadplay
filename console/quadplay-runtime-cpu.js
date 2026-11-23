@@ -1242,30 +1242,28 @@ function array_value(animation, frame, extrapolate) {
 }
 
 
-function concatenate(a, b) {
+function extended(a, b) {
     if (Array.isArray(a)) {
         if (! Array.isArray(b)) {
-            $error('Both arguments to concatenate(a, b) must have the same type. Invoked with one array and one non-array.');
+            $error('Both arguments to extended(a, b) must have the same type. Invoked with one array and one non-array.');
         }
         a = clone(a);
         extend(a, b);
         return a;
     } else if (is_string(a)) {
         if (! is_string(b)) {
-            $error('Both arguments to concatenate(a, b) must have the same type. Invoked with one string and one non-string.');
+            $error('Both arguments to extended(a, b) must have the same type. Invoked with one string and one non-string.');
         }
         return a + b;
     } else {
         if (Array.isArray(b)) {
-            $error('Both arguments to concatenate(a, b) must have the same type. Invoked with one object and one array.');
+            $error('Both arguments to extended(a, b) must have the same type. Invoked with one object and one array.');
         }
         a = clone(a);
         extend(a, b);
         return a;
     }
 }
-
-var extended = concatenate;
 
 
 function fast_remove_key(t, i) {
@@ -2360,16 +2358,6 @@ function noise(octaves, x, y, z) {
 function $noop() {}
 
 
-function vec(x, y, z, w) {
-    if (w !== undefined) {
-        return {x:x, y:y, z:z, w:w}
-    } else if (z !== undefined) {
-        return {x:x, y:y, z:z}
-    } else {
-        return {x:x, y:y}
-    }
-}
-
 function $error(msg) {
     throw new Error(msg);
 }
@@ -2409,10 +2397,6 @@ function xy(x, y) {
 
 function xz_to_xyz(v, new_z) {
     return {x:v.x, y: v.z, z: new_z || 0};
-}
-
-function xy_to_xyz(v, z) {
-    return {x:v.x, y: v.y, z: z || 0};
 }
 
 function xz(x, z) {
@@ -6045,8 +6029,6 @@ function sprite_pixel_color(spr, pos, result) {
     }
 }
 
-var get_sprite_pixel_color = sprite_pixel_color;
-
 
 function draw_sprite_corner_rect(CC, corner, size, z) {
     if ($skipGraphics) { return; }
@@ -9248,9 +9230,6 @@ function min_value(a) {
     for (let key in a) s = $Math.min(s, a[key]);
     return s;
 }
-
-// Backwards compatibility
-var max_component = max_value, min_component = min_value;
 
 function MAX(a, b) {
     return (a > b) ? a : b;

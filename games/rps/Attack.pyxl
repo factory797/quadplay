@@ -17,7 +17,7 @@ assert(size(win_group) > 0 and size(lose_group) > 0)
 
 winners = win_group
 losers = lose_group
-combattants = concatenate(winners, losers)
+combattants = extended(winners, losers)
 
 // Compute the centroid
 centroid_transform = xy(0, 0)

@@ -1,33 +1,21 @@
 /* Copyright Shmuel Ravensky. LGPL 3.0 License */
 "use strict";
 
-// Set to false when working on quadplay itself.
-const deployed = true;
+
+function isDeployed() {
+    return true;
+}
+
+const deployed = isDeployed();
 
 // If true, use a WebWorker thread for the virtual GPU. This variable
 // appears in the CPU runtime as well.
 const $THREADED_GPU = true;
 
 
-// The committed quadplay-runtime-gpu.wasm is the shipped artifact
-// and _dev/makeGPU is run by hand, so when developing, compare the
-// hash that makeGPU embedded against the source being served.
-function checkGPUBuild() {
-    const refresh = '?refresh=' + new Date().getTime();
-    Promise.all([fetch('quadplay-runtime-gpu.c' + refresh).then(r => r.arrayBuffer()),
-                 fetch('quadplay-runtime-gpu.wasm' + refresh).then(r => r.arrayBuffer())]).then(function ([source, wasm]) {
-        // FNV-1a, as in makeGPU
-        let hash = 2166136261;
-        for (const byte of new Uint8Array(source)) { hash = Math.imul(hash ^ byte, 16777619) >>> 0; }
 
-        // The module imports a 256-page memory, so this instance is discarded after one call
-        return WebAssembly.instantiate(wasm, {env: {memory: new WebAssembly.Memory({initial: 256, maximum: 4096})}}).then(function (result) {
-            // The export is a signed i32
-            if ((result.instance.exports.source_hash() >>> 0) !== hash) {
-                alert('quadplay-runtime-gpu.wasm is out of date with quadplay-runtime-gpu.c. Run _dev/makeGPU and reload.');
-            }
-        });
-    });
+function checkGPUBuild() {
+    // A release build ships a built GPU module.
 }
 
 if (! deployed) { checkGPUBuild(); }
@@ -478,7 +466,7 @@ let welcomeScreenChallenge = ! useIDE;
 /* Returns the text to show in place of the game, or undefined when the game
    may run. iOS browsers delete a web page's storage after seven days without
    a visit, so a game that persists state runs only when installed to the home
-   screen, where navigator.standalone is true. [RQEaej] */
+   screen, where navigator.standalone is true. */
 function installRequirementMessage() {
     const usesPersistence = resourceStats.usesAPI['save_local'] || resourceStats.usesAPI['load_local'];
     if (! (isSafari && isMobile && usesPersistence && getQueryString('game') && navigator.standalone !== true)) {
@@ -494,7 +482,7 @@ function installRequirementMessage() {
 
 
 /* In an in-app browser the message is a link using the iOS x-safari scheme,
-   which hands the top-level page URL to Safari. [RQEaej] */
+   which hands the top-level page URL to Safari. */
 function showInstallScreen(message) {
     const installScreen = document.getElementById('installScreen');
     const title = document.createElement('div');

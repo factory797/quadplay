@@ -3,7 +3,7 @@
    This file holds only what markdeepOptions cannot say: the custom properties
    the layout is written against, pseudo-elements, media queries, and the
    classes the manual's own markup uses. Everything with a name in the style
-   vocabulary [RMDc9j] — the body, headings, links, code, listings and tables —
+   vocabulary — the body, headings, links, code, listings and tables —
    is in quadplay.js.
 
    It was three files. slate.css was a dark template written before Markdeep had
@@ -31,9 +31,8 @@
 
 em.asterisk { font-style: normal; font-weight: bold; }
 
-/* The product name, wherever it is written as a tag rather than typed. */
-quadplay::before {
-    content: "quadplay✜";
+/* The product name that quadplay.js writes before each quadplay tag. */
+.quadplay-name {
     font-family: quadplay;
 }
 

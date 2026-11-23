@@ -92,7 +92,7 @@ def compute_path_to_coord(turn_state, obj, obj_spec, coord):
             return ∞
         return 1
 
-    const path = find_map_path({size: BATTLE_GRID_SIZE}, obj.coord, coord, edge_cost)
+    const path = map_find_path({size: BATTLE_GRID_SIZE}, obj.coord, coord, edge_cost)
     const moves = size(path) - 1
     if moves > 0 and moves <= remaining_range:
         return path

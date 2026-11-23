@@ -960,6 +960,9 @@ For example, `clamp()`, `min()`, `+`, `/`, etc.
   Typically used as `lerp(A, B, linstep(lo, hi, t))` where `A` and `B` are colors or points.
   This is linear version of `smoothstep()`.
 
+`exp(x)`
+: _e_ raised to the power `x`, the inverse of `log()`.
+
 `log(x)`
 : Natural logarithm (base _e_) of `x`, _ln x_ in math notation.
 
@@ -1050,6 +1053,10 @@ For example, `clamp()`, `min()`, `+`, `/`, etc.
 `round(x, q)`
 : Return the nearest value of `x` quantized to `q`. 
   If `q` is zero then no rounding occurs. Otherwise, `round(x, q) == round(x * q) / q`.
+
+`trunc(x)`
+: Return the integer part of `x`, the nearest integer value towards zero. If `x` is an
+  object or array, returns a new one with `trunc()` applied to each element.
 
 `sign(x)`
 : Sign of `x`. Returns -1 if `x` is less than zero, -0 if `x` is -0,
@@ -1997,7 +2004,7 @@ Note that `preserving_transform` also preserves the clipping rectangle.
 `set_transform(args)`
 : Named argument object version of `set_transform()`.
 
-<code lang=PyxlScript>up_y()</code>
+`up_y()`
 : Returns `-sign(get_transform().dir.y)`, which is -1 if Y increases downwards (the default)
   and +1 if Y increases upwards (`"y_up": true` in the .game.json file).
 
@@ -4445,18 +4452,16 @@ for i < size(path) - 1: cost += edge_cost(path[i], path[i + 1])
 The arguments are below. See the example of using these on a map for a
 better understanding of how they are typically computed.
 
-`start_node`
-: The starting location, in your chosen node representation.
+- `start_node`: The starting location, in your chosen node representation.
 
-`goal_node`
-: The ending location, in your chosen node representation.
+- `goal_node`: The ending location, in your chosen node representation.
 
-`estimate_path_cost(node_from, node_to, graph_obj default nil)`
-: Heuristic function used to significantly accelerate approximate path finding.
+- `estimate_path_cost(node_from, node_to, graph_obj default nil)`:
+  Heuristic function used to significantly accelerate approximate path finding.
   Returns a numerical estimate of the cost for the path between
   `node_from` and `node_to`. *For example, a good 
   common implementation is to return the straight line distance between the nodes*.
-  
+
   The more accurate this estimate is, the faster and better that the algorithm
   will run. If this function returns 0 for all inputs, then the algorithm
   will run in the worst case quadratic time but is guaranteed to find
@@ -4466,22 +4471,21 @@ better understanding of how they are typically computed.
   `node_from` and `node_to` are not generally not the `start_node` and `end_node`,
   and are not generally neighbors or even connected by a viable path to each other.
 
-`edge_cost(node_from, node_to, graph_obj default nil)`
-: The actual cost of going from `node_from` to `node_to`, which are guaranteed to be
+- `edge_cost(node_from, node_to, graph_obj default nil)`:
+  The actual cost of going from `node_from` to `node_to`, which are guaranteed to be
   neighbors that were previously discovered by `get_neighbors()`.
   Together, `edge_cost()` and `get_neighbors()` define the graph structure.
 
-`get_neighbors(node, graph_obj default nil)`
-: Returns an array of all neighbor nodes reachable from node. It is not required that
+- `get_neighbors(node, graph_obj default nil)`:
+  Returns an array of all neighbor nodes reachable from node. It is not required that
   neighbors are bidirectional. For example, a ledge may create an edge traversable
   in only one direction
 
-`node_to_ID(node, graph_obj)`
-: Returns a compact integer or string representation of the node, which is
+- `node_to_ID(node, graph_obj)`:
+  Returns a compact integer or string representation of the node, which is
   required internally by the algorithm for maintaining a table of nodes.
 
-`graph_obj`
-: Any object that represents your world graph. This can be `nil` if the other
+- `graph_obj`: Any object that represents your world graph. This can be `nil` if the other
   function arguments use global state.
 
 #### Map Example

@@ -1,7 +1,6 @@
 <meta charset="utf-8"><script src="quadplay.js" markdeep="2"></script><plaintext>
 
 # quadplay✜
-    Fantasy Console by [Casual Effects](https://casual-effects.com)
 
 <center>[*Quick Start*](#quickstart) 
 ∙ [API](#standardlibrary) ([*Input*](#standardlibrary/input) ∙ [*Physics*](#standardlibrary/physics) ∙ [*Graphics*](#standardlibrary/graphics) ∙ [*Sound*](#standardlibrary/sound) ∙ [*AI*](#standardlibrary/ai) ∙ [*Network*](#network))
@@ -24,7 +23,7 @@
 > Modern scripting, physics, local and online multiplayer, and AI
 > empower easy implementation and great gameplay."
 
-[**<span style="font-size: 95%; font-family: quadplay">quadplay✜</span>**](../console/quadplay.html?IDE=1)
+*<span style="font-size: 95%; font-family: quadplay">quadplay✜</span>*
 is a game engine for sprite-based 2.5D
 games, also known as a retro fantasy console. It lets you create games with the power and consistency of a
 fixed-hardware game console and the flexibility of modern tools and web deployment.
@@ -37,7 +36,7 @@ The integrated development environment (IDE) is packaged as an
 emulator with the tools that you need to make games: an editor,
 debugger, and profiler.
 
-**Virtual Hardware Features**
+*Virtual Hardware Features*
 
 - Support for 1-4 players, including automatic remote play
 - Standardized controller with D-pad + 8-button gamepads
@@ -60,8 +59,7 @@ debugger, and profiler.
   640 x 360, 320 x 180, 192 x 112, 128 x 128, and 64 x 64 screen modes; 
   analog sticks and triggers; dual D-pads; multitouch
 
-
-**Software Features**
+*Software Features*
 
 - [Publish](#deployinggames) games to your own website, itch.io, or github
 - Games run on web, mobile, desktop, tablet, Jetson Nano, Raspberry Pi 4/400
@@ -76,7 +74,7 @@ debugger, and profiler.
 - Runtime PNG, MP3, TMX, JSON, YAML, TXT, and CSV data formats
 - Built-in support for collaboration via git version control from the IDE
 
-**API**
+*API*
 
 - Sprite, pixel, circle, line, triangle, rectangle, and polygon drawing with rotation and scaling
 - Font, tilemap, and UI window drawing
@@ -93,7 +91,7 @@ including [Ludum Dare](https://ludumdare.com/ target="_blank") and the
 support of MIDI I/O for [Alt.Ctrl.GDC](https://gdconf.com/alt-ctrl-gdc target="_blank")
 and a 64x64 screen mode for [Lowrezjam](https://itch.io/jam/lowrezjam-2024 target="_blank").
 
-*Authors*: <quadplay/> was created by Morgan McGuire. Since 2025 it
+<quadplay/> was created by Morgan McGuire. Since 2025 it
 has been maintained by lead developer Shmuel Ravensky. The distribution
 contains contributions from the community as credited in each game and asset.
 
@@ -106,7 +104,7 @@ Welcome to <quadplay/>!
 </td><td>
 *macOS and Linux:*
 
-1. Install [Python 3.7](https://www.python.org/ target="_blank") or newer
+1. Install [Python 3.9](https://www.python.org/ target="_blank") or newer
 2. Unzip [<quadplay/>](https://github.com/factory797/quadplay/archive/main.zip) to wherever you want
 3. Run `quadplay` from the terminal
 </td></tr></table>
@@ -175,37 +173,33 @@ visible, you can run `tools/quadplay-server` instead.
 
 These examples assume that your directory structure is:
 
-```text
-   📂 HOME (~/ on Mac and Linux, %HOMEDRIVE%%HOMEPATH% on Windows)
-   |
-   +-- 📂 my_quadplay
-   |   |
-   |   '-- 📂 space
-   |       |
-   |       +-- 📄 space.game.json
-   |       |
-   ⋮       ⋮
+```none
 
+   📂 HOME (~/ on Mac and Linux, %HOMEDRIVE%%HOMEPATH% on Windows)
+   ├── 📂 my_quadplay
+   │   └── 📂 space
+   │       ├── 📄 space.game.json
+   │       │
+   ⋮       ⋮
    📂 quadplay
-   |
-   +-- 📄 quadplay
-   +-- 📄 quadplay.vbs
-   |
-   +-- 📂 fonts
-   |   |
-   |   ⋮
-   |
-   +-- 📂 games
-   |   |
-   |   +-- 📂 quadpaddle
-   |   |   |
-   |   |   +-- 📄 quadpaddle.game.json
-   |   |   |
-   |   ⋮   ⋮
-   |
-   +-- 📂 sprites
-   |   |
+   │
+   ├── 📄 quadplay
+   ├── 📄 quadplay.vbs
+   │
+   ├── 📂 fonts
+   │   │
+   │   ⋮
+   │
+   ├-- 📂 games
+   │   ├── 📂 quadpaddle
+   │   │   ├── 📄 quadpaddle.game.json
+   │   │   │
+   │   ⋮   ⋮
+   │
+   ├── 📂 sprites
    ⋮   ⋮
+
+
 ```
 [Directory structure with the `quadplay` script in the root.]
 
@@ -237,11 +231,11 @@ You should create your programs however works best for you. Here's how
 I like to work in <quadplay/>:
 
 1. I start with a project file to load standard assets from `quad://`
-   and a single *mode* called `Play.pyxl` that has no sections. I write a
+   and a single *mode* called `Play.pyxl` that has only a `frame` *section*. I write a
    little code to draw the game.
 
-2. Pretty soon, I need some state that persists between frames, so I separate
-   `Play.pyxl` into top level initialization code and a `frame` *section*. I then declare variables
+2. Pretty soon, I need some state that persists between frames, so I add
+   top level initialization code to `Play.pyxl` above the `frame` section. I then declare variables
    in in the top level of the mode, and as my main loop grows too long, I start to define helper
    functions there as well.
 
@@ -352,7 +346,7 @@ Join your friends for a relaxing afternoon of fishing and you just might top the
 
 ----------------------------
 
-  <center><img src="serpitron_title_alpha.png" width="300px" style="border:0"></center>
+  <center><img src="serpitron_title_alpha.png" width="128px" style="border:0"></center>
 
 <div class="preview pixel" style="background-image:url('../games/serpitron/preview.png')"></div>
 [Serpitron](../console/quadplay.html?game=quad://games/serpitron&IDE=1) is a four-player
@@ -366,7 +360,7 @@ competive game derived from Snake-like games, including [TRON]("https://en.wikip
 
 ----------------------------
 
-  <center><img src="../games/hexflipper/title.png" width="300px" style="border:0"></center>
+  <center><img src="../games/hexflipper/title.png" width="128px" style="border:0"></center>
 
 <div class="preview pixel" style="background-image:url('../games/hexflipper/preview.png')"></div>
 [HexFlipper](../console/quadplay.html?game=quad://games/hexflipper&IDE=1) is a one to four-player
@@ -378,7 +372,7 @@ competive game of area control:
 - Music
 
 ----------------------------
-  <center><img src="../games/icetime/title.png" width=200px style="border:0"></center>
+  <center><img src="../games/icetime/title.png" width=128px style="border:0"></center>
 
 <div class="preview pixel" style="background-image:url('../games/icetime/preview.png')"></div>
 [Ice Time](../console/quadplay.html?game=quad://games/icetime&IDE=1) is a four-player competitive or cooperative 2 vs. 2 ice hockey game:
@@ -390,7 +384,7 @@ competive game of area control:
 - Reflection effects
 
 ----------------------------
-  <center><img src="../games/duality/label128.png" width=200px style="border:0"></center>
+  <center><img src="../games/duality/label128.png" width=128px style="border:0"></center>
 
 <div class="preview pixel" style="background-image:url('../games/duality/preview.png')"></div>
 [Duality](../console/quadplay.html?game=quad://games/duality&IDE=1) is a one- or two-player 
@@ -418,7 +412,7 @@ game inspired by Pong and Breakout:
 - `screen_lib.pyxl` for filling the screen at any aspect ratio
 
 ----------------------------
-  <center><img src="../games/gravity/label128.png" width=200px style="border:0"></center>
+  <center><img src="../games/gravity/label128.png" width=128px style="border:0"></center>
 
 <div class="preview pixel" style="background-image:url('../games/gravity/preview.png')"></div>
 [Gravity](../console/quadplay.html?game=quad://games/gravity&IDE=1) is a 2-4 player game
@@ -431,7 +425,7 @@ inspired by SPACEWAR!
 - Emergent behavior
 
 ----------------------------
-  <center><img src="../games/firmament/title.png" width=200px style="border:0"></center>
+  <center><img src="../games/firmament/title.png" width=128px style="border:0"></center>
 
 <div class="preview pixel" style="background-image:url('../games/firmament/preview.png')"></div>
 [Black Firmament](../console/quadplay.html?game=quad://games/firmament&IDE=1) is a 1-2 player game
@@ -489,7 +483,7 @@ extending Gravity with full fleets.
 
 ----------------------------
 
-  <center><img src="../games/rescue_roguelike/sprites/title.png" width="300px" style="border:0"></center>
+  <center><img src="../games/rescue_roguelike/sprites/title.png" width="128px" style="border:0"></center>
 
 <div class="preview pixel" style="background-image:url('../games/rescue_roguelike/preview.png')"></div>
 [Rescue Roguelike](../console/quadplay.html?game=quad://games/rescue_roguelike&IDE=1) is a tactical turn-based
@@ -502,16 +496,17 @@ adventure game inspired by Into the Breach and Rogue:
 
 ----------------------------
 
-  <center><img src="../games/but_skunks/title.png" width="300px" style="border:0"></center>
+  <center><img src="../games/but_skunks/title.png" width="128px" style="border:0"></center>
 
 <div class="preview pixel" style="background-image:url('../games/but_skunks/preview.png')"></div>
 [But...Skunks?!](../console/quadplay.html?game=quad://games/but_skunks&IDE=1) is a one or two player
 rhythm game.
 
+<div style="clear:both"></div>
 
 ----------------------------
 
-  <center><img src="../games/drop_bloq/title.png" width="300px" style="border:0"></center>
+  <center><img src="../games/drop_bloq/title.png" width="128px" style="border:0"></center>
 
 <div class="preview pixel" style="background-image:url('../games/drop_bloq/preview.png')"></div>
 [Drop Bloq](../console/quadplay.html?game=quad://games/drop_bloq&IDE=1) 
@@ -529,7 +524,7 @@ from which you can build your own.
 
 </td></tr><tr><td>![](../examples/helloworld/label128.png)</td><td>
 [Hello, World](../console/quadplay.html?game=quad://examples/helloworld&IDE=1) is a minimal example of a program with
-one mode, one asset, and no sections or optional elements, and that simply puts text
+one mode with only a `frame` section, one asset, and no optional elements, and that simply puts text
 on the screen.
 
 </td></tr><tr><td>![](../examples/rpg/label128.png)</td><td>
@@ -943,8 +938,7 @@ a diagram showing the modes and transitions for your program.
 
 For each mode, you specify what code runs every *frame*. This is the
 body of the inner loop. Modes have capitalized names and are defined
-in a script file with the same name. The simplest implementation of a
-mode is just this per-frame code.
+in a script file with the same name.
 
 The `mode_frames` variable tracks the number of frames since this mode started.
 `set_mode()` changes the mode and leaves a note in the debugging output explaining
@@ -952,7 +946,7 @@ why the mode changed. It is also used by the IDE to visualize the state machine
 of your program and label the transitions, as in the diagram above.
 `get_mode()` returns the current mode, which acts like a special constant.
 
-You can also separate the mode file into different sections:
+A mode file is separated into sections, each of which is optional:
 
 - Top level: runs once when the game is first started. Usually just variable and function declarations.
 - `enter`: event that runs when this mode becomes active by another executing `push_mode()` or `set_mode()`. `enter` may be followed by an argument list
@@ -977,12 +971,14 @@ also called a finite automata or flow chart. Your program is a state machine wit
     example, <span style="white-space: nowrap">`// set_mode(GameOver) because "0 lives"`</span>
     will add a link from the current mode to the `GameOver` mode.
 
-The syntax of a mode with multiple sections is similar to [Markdown](https://en.wikipedia.org/wiki/Markdown) format:
+Every mode file has this syntax, which is similar to [Markdown](https://en.wikipedia.org/wiki/Markdown) format:
 
 1. The name of the mode on the first line
 2. A line of `=`, `═`, or `⚌` characters to underline the mode name
 3. The top-level code
 4. The sections, each with a name underlined by `-`, `-`, `─`, `—`, `━`, or `⎯` characters
+
+The compiler reports an error for a mode file that does not begin with its underlined name.
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ PyxlScript
 
@@ -2656,7 +2652,7 @@ Finite decimal numeric literals contain an optional single plus or minus sign an
 
 - a series of digits, followed by an optional decimal point and a series of digits
 - a decimal point followed by a series of digits
-- one of the following single-character fractions, representing one-half to one-tenth: `½ ⅓ ⅔ ¼ ¾ ⅕ ⅖ ⅗ ⅘ ⅙ ⅐ ⅛ ⅑ ⅒`
+- one of the single-character fractions in the Literals table
 
 Two optional suffixes are permitted:
 
@@ -2693,10 +2689,35 @@ points are not allowed. For example, `0.` is illegal.
 
 ### Booleans
 
-The boolean literals are `true` and `false`.
+The boolean literals `true` and `false` are listed in the Literals table.
 
 Logical operators work with any values. For logical operators and flow
 control, `0`, `∅`, and empty string `""` act as `false`.
+
+
+### Literals
+
+These single-token literals have a fixed meaning.
+
+Literal | Meaning
+--------|--
+`true`  | the boolean true value
+`false` | the boolean false value
+`½`     | one-half
+`⅓`     | one-third
+`⅔`     | two-thirds
+`¼`     | one-quarter
+`¾`     | three-quarters
+`⅕`     | one-fifth
+`⅖`     | two-fifths
+`⅗`     | three-fifths
+`⅘`     | four-fifths
+`⅙`     | one-sixth
+`⅐`     | one-seventh
+`⅛`     | one-eighth
+`⅑`     | one-ninth
+`⅒`     | one-tenth
+`°`     | suffix that multiplies by π/180
 
 
 ### Strings
@@ -3710,7 +3731,7 @@ of characters supported by fonts into strings on a US-EN keyboard, you
 can also copy and paste from here:
 
 
-````````````````````````````````````````````````````` none big
+````````````````````````````````````````````````````` none
 ∅ ° ½ ² ³ ξ ∞ ε ≠ ≤ ≥ π ∊ ⌊ ⌋ ⌈ ⌉ ‖ ≟ θ
 
 Mode
@@ -3722,7 +3743,7 @@ frame
 [Most common symbols]
 
 
-````````````````````````````````````````````````````` none big
+````````````````````````````````````````````````````` none
 1ˢᵗ 2ⁿᵈ 3ʳᵈ 4ᵗʰ
 1ᵉʳ 1ʳᵉ 2ᵉ 2ᵈ 2ᵈᵉ
 1ᵒ  1ᵃ
@@ -3730,32 +3751,32 @@ frame
 [Ordinals in different languages]
 
 
-````````````````````````````````````````````````````` none big
+````````````````````````````````````````````````````` none
 x⁰ ¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ⁺ ⁻ ⁽ ⁾ yᵃ ᵝ ⁱ ʲ ᵏ ⁿ ᵘ ˣ ʸ ᶻ ᵈ ᵉ ʰ ᵐ ᵒ ʳ ˢ ᵗ
 `````````````````````````````````````````````````````
 [Superscripts. These are legal math in code and can be used in strings.]
 
-````````````````````````````````````````````````````` none big
+````````````````````````````````````````````````````` none
 x ₀ ₁ ₂ ₃ ₄ ₅ ₆ ₇ ₈ ₉ ₊ ₋ ₍ ₎ ₐ ᵦ ᵢ ⱼ ₓ ₖ ᵤ ₙ
 `````````````````````````````````````````````````````
 [Subscript symbols, usable only in strings]
 
 
-````````````````````````````````````````````````````` none big
+````````````````````````````````````````````````````` none
 A B Γ Δ E Z H Θ I K Λ M N Ξ O Π P Σ T Φ X Ψ Ω
 α β γ δ ε ζ η θ ι κ λ μ ν ξ o π ρ σ τ ϕ χ ψ ω
 `````````````````````````````````````````````````````
 [Greek alphabet]
 
 
-````````````````````````````````````````````````````` none big
+````````````````````````````````````````````````````` none
 ½ ⅓ ⅔ ¼ ¾ ⅕ ⅖ ⅗ ⅘ ⅙ ⅐ ⅛ ⅑ ⅒ 
 ∩ ∪ ≟ ≠ ≤ ≥ ∊ ⌊ ⌋ ⌈ ⌉ ∅ ∞ °
 `````````````````````````````````````````````````````
 [Math symbols legal in code and strings.]
 
 
-````````````````````````````````````````````````````` none big
+````````````````````````````````````````````````````` none
 À à È è Ò ò Ì ì Ù ù Ł ł Ś Š Ş ś š ş Ø ẞ Б Д Ґ
 Á á É é Ó ó Í í Ú ú Ć ć Ž ž Ź ź Ż ż ø ß б д ґ
 Â â Ê ê Ô ô Î î Û û Ñ ñ Ж З И Й Л П Ц Ч Ш Щ Є
@@ -3767,7 +3788,7 @@ A B Γ Δ E Z H Θ I K Λ M N Ξ O Π P Σ T Φ X Ψ Ω
 [Accented and Cyrillic characters]
 
 
-````````````````````````````````````````````````````` none big
+````````````````````````````````````````````````````` none
 ¥ € £ § × ⊢ ¬ ≈ ⊗ ⊕ ⊖ ∫ ± 
 « » ★ ☆ ○ ● ◻ ◼ △ ▲ ▼ ◀ ▶
 ✓ ♠ ♥ ♡ ♣ ♦ ♢ … ∙ ¿ ℵ
@@ -3776,7 +3797,7 @@ A B Γ Δ E Z H Θ I K Λ M N Ξ O Π P Σ T Φ X Ψ Ω
 [Others]
 
 
-````````````````````````````````````````````````````` none big
+````````````````````````````````````````````````````` none
 ⓐ ⓑ ⓒ ⓓ ⓔ ⓕ ⓖ ⓗ ⓜ ⓝ ⓟ ⓠ ⓤ ⓥ ⓧ ⓨ ⓩ
 ⍐ ⍇ ⍗ ⍈ Ⓠ Ⓩ Ⓦ Ⓐ Ⓢ Ⓓ Ⓘ Ⓙ Ⓚ Ⓛ 
 ① ② ③ ④ ⑤ ⑥ ⑦ ⑧ ⑨ ⓪ ⊖⊕
@@ -3932,6 +3953,12 @@ PyxlScript file support as well:
 2. Press F1 and type `install code` and then press enter
 3. Open a terminal and change directory to `quadplay/tools`
 4. At the command line, run `code --install-extension vscode-pyxlscript.vsix`
+5. In the Visual Studio Code settings, set `pyxlscript.quadplayFolder` to your quadplay folder
+
+The extension highlights PyxlScript and starts the quadplay language server
+(`tools/lsp/lsp_server` in that folder), which provides completion, hover,
+signature help, go to definition, find references, rename, document symbols, and
+error diagnostics.
 
 
 ### Vim
@@ -3947,6 +3974,40 @@ call dein#add("path/to/quadplay/tools/vim-pyxlscript-syntax", {'frozen':1})
 If you want to directly copy the files into your ~/.vim directory, make sure you copy (or symlink) all the files into the corresponding directories like they structured in the plugin.
 
 [`pyxlscript.vim`](../tools/pyxlscript.vim)
+
+
+### Neovim
+
+Neovim 0.12.6 or later has a language client built in, so it can use the
+language server described above without a plugin. The Vim syntax files
+above also work in Neovim.
+
+Put the following in your `init.lua`, and replace both
+`/path/to/quadplay` with the absolute path of your quadplay
+directory.
+
+```lua
+vim.filetype.add({ extension = { pyxl = 'pyxlscript' } })
+vim.treesitter.language.register('c', 'pyxlscript')
+
+vim.lsp.config['quadplay'] = {
+  cmd = { '/path/to/quadplay/tools/lsp/lsp_server' },
+  root_dir = '/path/to/quadplay',
+  filetypes = { 'pyxlscript' },
+}
+vim.lsp.enable('quadplay')
+```
+
+The first line tells Neovim that a `.pyxl` file is a PyxlScript file.
+The second line colors the signatures in hover popups, using the C
+parser that ships with Neovim. The `vim.lsp.config` block says how to
+start the server for PyxlScript files, and `vim.lsp.enable` turns it
+on.
+
+Open a `.pyxl` file. Type a few letters of a name and press
+`Ctrl-x Ctrl-o` to complete it, and press `K` on a name to see its
+documentation. `:help lsp-defaults` lists the other keys. If nothing
+happens, `:checkhealth vim.lsp` shows whether the server is running.
 
 
 ### Emacs
@@ -3972,6 +4033,19 @@ Fortunately, PyxlScript syntax is very close to Python syntax. If you
 tell your editor to treat `.pyxl` files as Python files, then it will
 probably handle indenting and most keywords correctly. Comments are
 the one element that will probably confuse your syntax highlighter.
+
+
+### Claude Code
+
+Paste these two lines into Claude Code, in the terminal,
+the desktop app, or the VS Code extension:
+
+```
+/plugin marketplace add factory797/quadplay-claude-plugins
+/plugin install pyxlscript-lsp@quadplay
+```
+
+When Claude Code will ask once for your quadplay folder after this installation.
 
 
 ### Command-Line Tools
@@ -4237,12 +4311,12 @@ See the Arcade Controller Mappings Section for more detail on some common
 arcade/fighting game controller mappings.
 
 ```diagram
-                          |
+                         |
       ⓠ   ⓟ              |       ⓠ   ⓟ
   ⍐            ⓓ   ⓕ     |   ⍐           ⓔ  ⓒ  ⓓ  ⓕ
 ⍇   ⍈        ⓒ   ⓑ       | ⍇   ⍈
   ⍗        ⓔ   ⓐ         |   ⍗           ⓔ  ⓐ  ⓑ  ⓕ
-                          |
+                         |
 ```
 [Sample layouts for physical controller buttons on arcade sticks]
 
@@ -4370,7 +4444,7 @@ Second, in the web browser that opens on your computer, select the Project or Te
 view at the upper right. Click on the Mobile tab of the debugging pane on the lower
 right:
 
-![The QR code in the Host tab of the IDE](mobile-tab.png)
+![The QR code in the Host tab of the IDE](mobile-tab.png width=50%)
 
 Third, _on your mobile device_, either scan the QR code and then open the URL
 it shows in a browser, or manually type the URL into your mobile browser.
@@ -4522,7 +4596,7 @@ The URL to play your game is then:
 If you'd like to make a friendlier URL, then you can also create an `index.html` file
 in the root of your repo with the contents:
 
-(embed github-example.txt here)
+(embed github-example.txt height=48px here)
 
 People visiting the URL `https://USER.github.io/REPO` will then be redirected to the correct page.
 
@@ -4684,7 +4758,7 @@ other have relatively less overhead than `xy` vectors.
 The IDE is designed to collapse gracefully so that you can use an
 external editor. Here's one useful layout:
 
-![](external-editor.png width=50% style="image-rendering:auto")
+![](external-editor.png width=80% style="image-rendering:auto")
 
 The editor on the left is emacs running in a terminal. On the right is
 the browser reduced to the <quadplay/> debugging output and emulator.
@@ -4869,7 +4943,7 @@ All built-in assets are Creative Commons licensed have complete license and copy
 
 The following logos may be used for promoting or linking to <quadplay/>:
 
-![](logos/quadplay-logo-gradient-round.png) ![](logos/quadplay-logo-gradient.png) ![](logos/quadplay-logo-gray.png)
+![](logos/quadplay-logo-gradient-round.png width=256px) ![](logos/quadplay-logo-gradient.png width=256px) ![](logos/quadplay-logo-gray.png width=256px)
 
 
 ## Notes for Beta Testers

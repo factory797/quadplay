@@ -1,4 +1,4 @@
-<meta charset="utf-8"><script>window.markdeepOptions = {main_nav: {align: 'none'}};</script><script src="quadplay.js" markdeep="2"></script><plaintext>
+<meta charset="utf-8"><script>( window.markdeepOptions ||=[] ).push({main_nav: {align: 'none'}});</script><script src="quadplay.js" markdeep="2"></script><plaintext>
 
 # quadplay✜
                            **Change Log**
@@ -6,7 +6,11 @@
 Changes for both the specification and implementation in each release
 of [<quadplay/>](manual.md.html).
 
-## 2026 October 20
+## 2026 December TBD
+
+- Fixed home screen quadplay games on iOS overrunning the camera notch
+
+## 2026 October 25
 
 - Rasterization primitives of the virtual GPU moved from JavaScript to C compiled to WebAssembly with SIMD.
   On cross-origin isolated pages the GPU worker shares its framebuffer memory with the main thread.

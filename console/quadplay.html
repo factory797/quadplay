@@ -14,7 +14,8 @@
     <meta property="og:image" content="https://factory797.github.io/quadplay/doc/emulator.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <!-- translucent hides content under notch -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 
     <script>
@@ -1332,6 +1333,7 @@
             {url: 'quadplay-browser-audio.js', forceReload: useIDE},
             {url: 'quadplay-browser-touch.js', forceReload: useIDE},
             {url: 'quadplay-font.js', forceReload: useIDE},
+            {url: 'game-json-checks.js', forceReload: useIDE},
             {url: 'quadplay-load.js', forceReload: useIDE},
 
             // Needed for frame scaling, so not limited to IDE mode

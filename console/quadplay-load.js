@@ -20,6 +20,9 @@
 
    Also exports helpers `parseHexColor` and `parseHex`
 */
+/// <reference path="game-json-checks.js" />
+// processGameJSON calls game-json-checks.js, which the Pyxlscript language server calls too, so one set of rules serves both
+
 "use strict";
 
 const allowedScreenSizes = Object.freeze([
@@ -330,14 +333,14 @@ function loadGame(gameURL, callback, errorCallback) {
     // Loaded below in the `if (isLauncher)` section
     let launcherGameArray;
 
-    function processGameJSON(gameJSON) {
-        if (! Array.isArray(gameJSON.modes)) { throw new Error('The modes parameter is not an array'); }
-        if (gameJSON.assets === undefined) { gameJSON.assets = {}; }
-        if (typeof gameJSON.assets !== 'object') { throw 'The assets parameter is not an object in ' + gameURL; }
+    // Raise a game.json error the way the loader reports one
+    /** @param {string} message @return {never} */
+    function fail(message) {
+        throw new Error(message);
+    }
 
-        for (const assetName in gameJSON.assets) {
-            if (assetName[0] === '$') { throw 'Illegal asset name: "' + assetName + '"'; }
-        }
+    function processGameJSON(gameJSON) {
+        GameJSONChecks.gameShape(gameURL, gameJSON, fail);
 
         if (! useIDE && gameJSON.show_start_animation === false) {
             // The game is going to hide the quadplay animation, so
@@ -426,31 +429,11 @@ function loadGame(gameURL, callback, errorCallback) {
         //////////////////////////////////////////////////////////////////////////////////////////////
 
         gameSource.jsonURL = gameURL;
-        if (gameJSON.screen_size === undefined) {
-            gameJSON.screen_size = {x: 384, y:224};
-        }
 
-        {
-            let ok = false;
-            for (let i = 0; i < allowedScreenSizes.length; ++i) {
-                if ((allowedScreenSizes[i].x === gameJSON.screen_size.x) &&
-                    (allowedScreenSizes[i].y === gameJSON.screen_size.y)) {
-                    ok = true;
-                }
-            }
-            if (! ok) {
-                throw new Error(`${gameJSON.screen_size.x} x ${gameJSON.screen_size.y} is not a supported screen size.`);
-            }
-        }
 
-        // Scripts:
+        // Scripts: the shared rules have made gameJSON.scripts an array
         gameSource.scripts = [];
-        if (gameJSON.scripts) {
-            
-            if (! Array.isArray(gameJSON.scripts)) {
-                throw new Error('The scripts parameter is not an array in ' + gameURL);
-            }
-            
+
             for (let i = 0; i < gameJSON.scripts.length; ++i) {
                 if (typeof gameJSON.scripts[i] !== 'string') {
                     throw new Error('Script ' + i + ' is not a url.');
@@ -472,8 +455,8 @@ function loadGame(gameURL, callback, errorCallback) {
                     fileContents[scriptURL] = scriptText;
                 }, null, null, computeForceReloadFlag(scriptURL));
             }
-        }
 
+        // Modes:
         // Modes:
         {
             // Error messages cite the line of the game.json source text that jsonParser stored
@@ -485,37 +468,16 @@ function loadGame(gameURL, callback, errorCallback) {
                 return gameJSONSource.substring(0, index).split('\n').length;
             }
 
-            const modeNameRegex = RegExp('^' + identifierPattern);
+            // The compiler emits each mode name as a PyxlScript identifier; the shared rules check the names and start_mode
+            const names = GameJSONChecks.modeList(gameURL, gameJSON.modes, gameJSON.start_mode, gameJSONLineNumber, fail);
 
             gameSource.modes = [];
-            let numStartModes = 0;
             for (let i = 0; i < gameJSON.modes.length; ++i) {
-                // The compiler emits each mode name as a PyxlScript identifier
-                const baseName = gameJSON.modes[i].replace(/^.*\//, '');
-                const identifierMatch = baseName.match(modeNameRegex);
-                const identifierLength = identifierMatch ? identifierMatch[0].length : 0;
-                if (identifierLength < baseName.length) {
-                    throw new Error(`${gameURL} line ${gameJSONLineNumber('"' + gameJSON.modes[i] + '"')}: mode name "${baseName}" contains illegal character "${baseName[identifierLength]}". Mode names must be PyxlScript identifiers.`);
-                }
-
                 const modeURL = makeURLAbsolute(gameURL, gameJSON.modes[i] + '.pyxl');
-                // Remove any URL prefix and change leading underscore to $ on the name
-                // (we don't use $ in the actual URL because it confuses a lot of shells)
-                const name = gameJSON.modes[i].replace(/^.*\//, '').replace(/(^|\/)_([^\/]+)$/, '$1$$$2');
-                if (name === gameJSON.start_mode) {
-                    ++numStartModes;
-                }
-
                 maybeRecordURLDependency(modeURL);
 
                 // Remove the quad://... from internal modes
-                gameSource.modes.push({name: name, url: modeURL});                
-            }
-
-            if (gameJSON.start_mode === undefined) {
-                throw new Error(`${gameURL} missing required "start_mode" key. Recommendation: add \`"start_mode": "${gameJSON.modes[0]}"\` at line ${gameJSONLineNumber('"modes"')}`);
-            } else if (numStartModes === 0) {
-                throw new Error(`${gameURL} line ${gameJSONLineNumber('"start_mode"')}: "start_mode" value "${gameJSON.start_mode}" does not name a mode in "modes".`);
+                gameSource.modes.push({name: names[i], url: modeURL});                
             }
 
             // Load all modes

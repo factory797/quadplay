@@ -73,14 +73,13 @@ except ImportError as e:
 
 import os, time, threading, socket, argparse, multiprocessing, json, ssl, codecs, glob, shutil, re, base64, random, getpass, inspect, subprocess, workjson, signal, shlex, tkinter, tkinter.messagebox, urllib, urllib.request, types, tempfile, stat
 
-quadplay_origin = 'git clone' if os.path.isdir(os.path.join(os.path.dirname(__file__), '../.git')) else 'downloaded release'
-if quadplay_origin == 'git clone' and os.path.exists(os.path.join(os.path.dirname(__file__), '../_dev')):
-    quadplay_origin = 'development git clone'
 
-# Catch a operator error with git. This binary file should be large if LFS is present:
-if quadplay_origin == 'development git clone' and os.stat(os.path.join(os.path.dirname(__file__), '../console/xbox_controller.png')).st_size < 1000:
-    print('You are running the development build of quadplay without git LFS, so the binary files are not present. Enable LFS and pull.')
-    sys.exit(2)
+
+def find_quadplay_origin() -> str:
+    return 'git clone' if os.path.isdir(os.path.join(os.path.dirname(__file__), '../.git')) else 'downloaded release'
+
+
+quadplay_origin = ''
 
 # If needed, this is how we'd restrict the version. The current implementation does not need to restrict the version:
 # if sys.version_info[0] < 3 or sys.version_info[1] < 7:
@@ -690,22 +689,12 @@ class QuadplayHTTPRequestHandler(SimpleHTTPRequestHandler):
                         args.force = True
                         args.dry_run = False
                         args.outpath = None
-                        
                         # Set zipfile to be in the same directory as the game.json
                         game_dir = os.path.dirname(game_path)
                         args.zipfile = os.path.join(game_dir, os.path.basename(game_path).replace('.game.json', '.zip'))
                         
-                        # Import and run the quadplay export function
-                        from export import export
-                        export(args)
-                        
-                        # Show the zipfile in the file browser
-                        show_file_in_filesystem(args.zipfile)
-                        
-                        # Set success response
-                        response_obj = {'status': 'success'}
-                        code = 200
-                        
+                        response_obj, code = export_response(args, object)
+
                     except Exception as e:
                         response_obj = {'error': str(e)}
                         code = 500
@@ -918,7 +907,7 @@ class QuadplayHTTPRequestHandler(SimpleHTTPRequestHandler):
                 # For alpha testers and internal development
                 if os.path.exists(quad_filepath + '_alpha'):
                     set['alpha'] = quad_filepath + '_alpha'
-                    set['tests'] = quad_filepath + '_tests'
+                    set['tests'] = quad_filepath + '_test'
 
                 copied_properties = ['developer', 'version', 'min_players', 'max_players', 'cooperative', 'competitive', 'achievements', 'highscores']
 
@@ -1208,11 +1197,27 @@ def launchServer(post_token):
                 os.chdir(old_path)
 
 
+
+
+def developer_query():
+    return ''
+
+
+
+
+def export_response(args: types.SimpleNamespace, request: dict) -> tuple[dict, int]:
+    import export
+    export.export(args)
+    show_file_in_filesystem(args.zipfile)
+    return {'status': 'success'}, 200
+
+
 #######################################################################
         
 def main():
-    global webpath_allowlist, server_root_filepath, token
+    global webpath_allowlist, server_root_filepath, token, quadplay_origin
 
+    quadplay_origin = find_quadplay_origin()
     token = "%0.7X" % random.randrange(0, 0x10000000)
 
     if not args.quiet:
@@ -1274,7 +1279,8 @@ def main():
 
     if args.nosleep:
         url += '&nosleep=1'
-            
+
+    url += developer_query()
     # Sanitized username
     url += '&name=' + re.compile('[^A-Za-z0-9_]').sub('', getpass.getuser())
     

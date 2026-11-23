@@ -11,13 +11,21 @@
     "categories": [
         "Programming Languages"
     ],
+    "main": "./extension.js",
+    "activationEvents": [
+        "onLanguage:pyxlscript"
+    ],
     "contributes": {
-		"snippets": [
-			{
-				"language": "pyxlscript",
-				"path": "./snippets/pyxlscript.json"
-			}
-		],
+        "configuration": {
+            "title": "pyxlscript",
+            "properties": {
+                "pyxlscript.quadplayFolder": {
+                    "type": "string",
+                    "default": "",
+                    "description": "The quadplay folder that contains tools/lsp/lsp_server, which provides the language features."
+                }
+            }
+        },
         "languages": [{
             "id": "pyxlscript",
             "aliases": ["pyxlscript", "pyxl"],

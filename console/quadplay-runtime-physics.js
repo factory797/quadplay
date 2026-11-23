@@ -1363,7 +1363,7 @@ function draw_physics(physics) {
             }
             
             if ($Math.abs(body.entity.torque) > 0.00001) {
-                $debug_draw_arrow_arc(body.entity.pos, body.entity.angle, body.entity.angle + body.entity.torque * torqueScale, "τ", "NET", netForceColor, shadowColor, z, 0.5 * max_component($objectMul(body.entity.size, body.entity.scale)));
+                $debug_draw_arrow_arc(body.entity.pos, body.entity.angle, body.entity.angle + body.entity.torque * torqueScale, "τ", "NET", netForceColor, shadowColor, z, 0.5 * max_value($objectMul(body.entity.size, body.entity.scale)));
             }
         } // if entity
         

@@ -308,31 +308,42 @@ function onExportDialogOK() {
     }[target];
     window.open('../doc/manual.md.html' + manualSection, '_blank');
     
-    // Show wait dialog
+    requestExport(target);
+}
+
+
+// Post an export request with the extra request fields. Call onError with the parsed
+// error response when the server refuses.
+function postExport(target, fields, onError) {
     showWaitDialog('Exporting game...');
-    
-    // Send export request to server
     postToServer(
-        {
+        Object.assign({
             command: 'export_game',
             target: target,
             game_path: urlToLocalWebPath(gameSource.jsonURL)
-        },
-        function(response, code) {
-            // Success - hide wait dialog
+        }, fields),
+        function() {
             hideWaitDialog();
         },
-        function(response, code) {
-            // Failure - show error and hide wait dialog
+        function(response) {
             hideWaitDialog();
+            let errorObj;
             try {
-                const errorObj = JSON.parse(response);
-                alert('Failed to export game: ' + (errorObj.error || 'Unknown error'));
-            } catch (e) {
+                errorObj = JSON.parse(response);
+            } catch {
                 alert('Failed to export game: ' + response);
+                return;
             }
+            onError(errorObj);
         }
     );
+}
+
+
+function requestExport(target) {
+    postExport(target, {}, function(errorObj) {
+        alert('Failed to export game: ' + (errorObj.error || 'Unknown error'));
+    });
 }
 
 /***************************************************************/

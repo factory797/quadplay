@@ -1,3 +1,9 @@
+GameOver
+═══════════════════════════════════════════════════════════
+
+frame
+───────────────────────────────────────────────────────────
+
 draw_previous_mode()
 draw_text(font, "You Drowned!", xy(½ SCREEN_SIZE.x, min(½ SCREEN_SIZE.y, ¼ mode_frames)),
          #f55, #aaa, #fff, 0, 0, 12)

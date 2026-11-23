@@ -292,9 +292,6 @@ function map_find_path(map, start, goal, edgeCost, costLayer, use_sprite_id) {
     return find_path(floor(start), floor(goal), estimatePathCost, edgeCost, getNeighbors, function (N) { return N.x + N.y * map.size.x * 2; }, map);
 }
 
-// For backwards compatibility 
-var find_map_path = map_find_path;
-
 
 /** Used by find_path */
 function $Step(last, startCost, goalCost) {

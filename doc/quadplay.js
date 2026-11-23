@@ -3,15 +3,12 @@
 // Options set here are the *theme* defaults for anything a document did not set
 // before loading this file.
 //
-// Everything with a name in the published style vocabulary [RMDc9j] is set
+// Everything with a name in the published style vocabulary is set
 // here. What stays in quadplay.css is what the vocabulary cannot say: custom
 // properties, pseudo-elements, media queries, and the classes the manual's own
 // markup uses.
-window.markdeepOptions = Object.assign({
-    // Find the markdeep converter as a sibling of the theme.
-    markdeepPath: document.currentScript.src.replace(/[^/]*$/, 'markdeep2.min.js'),
-
-    stylesheet: 'quadplay.css',
+( window.markdeepOptions ||=[] ).push({
+    stylesheets: {quadplay: 'quadplay.css'},
     favicon:    '../console/icons/favicon-64x64.png',
 
     // The documentation is dark and only dark, so it forces the scheme and
@@ -23,8 +20,8 @@ window.markdeepOptions = Object.assign({
     // The display face for the headings and the body face, both vendored beside
     // the theme. A theme stylesheet cannot declare them: @font-face there
     // resolves its src correctly, but the renderer needs the faces before it
-    // emits anything that uses them, and its own stylesheet goes first
-    // [RMDc4z]. `src` resolves against the theme's own directory.
+    // emits anything that uses them, and its own stylesheet goes first.
+    // `src` resolves against the theme's own directory.
     fontFaces: [{fontFamily: 'quadplay', src: '../console/Audiowide-Regular.ttf'},
                 {fontFamily: 'Roboto',   src: 'Roboto-Light.ttf'}],
 
@@ -32,6 +29,17 @@ window.markdeepOptions = Object.assign({
     definitionStyle:    'long',
     inlineCodeLang:     'PyxlScript',
     linkAPIDefinitions: true,
+
+    // Write the product name as text before each quadplay tag, because the
+    // browser copies text nodes and skips CSS generated content.
+    onLoad: () => {
+        for (const tag of document.querySelectorAll('quadplay')) {
+            const name = document.createElement('span');
+            name.className = 'quadplay-name';
+            name.textContent = 'quadplay✜';
+            tag.before(name);
+        }
+    },
 
     style: {
         body: {
@@ -87,10 +95,10 @@ window.markdeepOptions = Object.assign({
         // smaller than the prose and lifted off the page.
         table: {fontSize: '16px', boxShadow: '0px 1px 2px rgba(0,0,0,0.5)'}
     }
-}, window.markdeepOptions || {});
+});
 
 // Minimize browser flash while CSS loads
 document.documentElement.style.backgroundColor = '#302b2b';
 
 // Mandatory activation line. DO NOT MODIFY OR RELOCATE
-((d)=>d.head.appendChild(((m)=>{m.dataset.theme=d.currentScript.src;return m;})(Object.assign(d.createElement('script'),{src:window.markdeepOptions.markdeepPath}))))(document);
+((d,o)=>d.head.appendChild(((m)=>{m.dataset.theme=d.currentScript.src;return m;})(Object.assign(d.createElement('script'),{src:o.find((e)=>e.markdeepPath)?.markdeepPath??d.currentScript.src.replace(/[^/]*$/,'markdeep2.min.js')}))))(document,window.markdeepOptions);

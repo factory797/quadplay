@@ -30,7 +30,7 @@ def make_fish(size default ξ, z default random(MIN_LAKE_Z, -0.5)):
         target: random_fish_target(),
         drag: 0,
         spin: 0°,
-        text_offset: xy(0, ⅔ max_component(scale * shapes_sprite.sprite_size)),
+        text_offset: xy(0, ⅔ max_value(scale * shapes_sprite.sprite_size)),
         // Only used when the fish is not caught
         head_pos: xy(0, 0),
         color_spline: make_spline(

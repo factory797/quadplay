@@ -84,6 +84,11 @@ function nextInstance(str, c, j, d) {
 const identifierPattern = '_?[Δ]?(?:_?[A-Za-z][A-Za-z_0-9]*|[αβγΔδζηθιλμρσϕφχψτωΩ][_0-9]*(?:_[A-Za-z_0-9]*)?)';
 const identifierRegex = RegExp(identifierPattern);
 
+// tools/lsp/definitions.js scans mode and section headers with these
+const doubleLineChars = '=═⚌';
+const splitRegex = RegExp(String.raw`(?:^|\n)[ ]*(init|enter|frame|leave|pop_mode|[\$_A-Z]${identifierPattern})[ ]*(\([^\n\)]*\))?[ ]*(\bfrom[ ]+[\$_A-Za-z][\$A-Za-z_0-9]*)?\n((?:-|─|—|━|⎯|=|═|⚌){5,})[ ]*\n`);
+const titleRegex = RegExp(String.raw`^[ ]*[\$_A-Z]${identifierPattern}[ ]*\n(?:=|═|⚌){5,}[ ]*\n`);
+
 // for WITH statements
 const withIdentifierListRegex = RegExp('^[ \\t]*(' + identifierPattern + '[ \\t]*(?:,[ \\t]*' + identifierPattern + '[ \\t]*)*)∊(.*)$');
 
@@ -771,7 +776,6 @@ function compactMultilineLiterals(lineArray) {
                     return lineArray;
                 } else if (multiLineContinuesHere) {
                     // Ran out of length!
-                    console.error();
                     throw makeError('Expression not closed before the end of the file.', currentExprStartLine);
                 }
             }
@@ -1400,9 +1404,6 @@ function compile(gameSource, fileContents, isOS) {
             compiledProgram += '/*ට"' + url + '"*/\n' + jsCode + separator;
         }
     }
-    
-    const doubleLineChars = '=═⚌';
-    const splitRegex = RegExp(String.raw`(?:^|\n)[ ]*(init|enter|frame|leave|pop_mode|[\$_A-Z]${identifierPattern})[ ]*(\([^\n\)]*\))?[ ]*(\bfrom[ ]+[\$_A-Za-z][\$A-Za-z_0-9]*)?\n((?:-|─|—|━|⎯|=|═|⚌){5,})[ ]*\n`);
 
     // Compile each mode
     for (let i = 0; i < gameSource.modes.length; ++i) {
@@ -1417,7 +1418,7 @@ function compile(gameSource, fileContents, isOS) {
 
         // Eliminate \r on Windows
         const file = fileContents[mode.url] + '\n';
-        const noSections = ! splitRegex.test(file);
+        if (! titleRegex.test(file)) { throw {url:mode.url, lineNumber:1, message:'A mode file must begin with the mode name on its first line, underlined by a line of =, ═, or ⚌ characters.'}; }
 
         // Initalize the table. Note that the top-level mode code will be moved into
         // the "init" section, which cannot be explicitly declared. Each pop_mode is mangled
@@ -1427,58 +1428,52 @@ function compile(gameSource, fileContents, isOS) {
             sectionTable[name] = {pyxlCode: '', args: '()', jsCode: '', offset: 0};
         }
 
-        if (! noSections) {
-            // Separate file into sections. Prefix a single newline so that there
-            // is guaranteed to be a line before the first section.
+        // Separate file into sections. Prefix a single newline so that there
+        // is guaranteed to be a line before the first section.
+        const sectionArray = ('\n' + file).split(splitRegex);
 
-            const sectionArray = ('\n' + file).split(splitRegex);
+        // Disregard any blank space before the first section, but count the lines
+        let line = countLines(sectionArray[0]) - 1;
 
-            // Disregard any blank space before the first section, but count the lines
-            let line = countLines(sectionArray[0]) - 1;
+        if (sectionArray.length % 5 === 0) { throw {url:mode.url, lineNumber:undefined, message: 'There must be at least one line between sections.'}; }
 
-            if (sectionArray.length % 5 === 0) { throw {url:mode.url, lineNumber:undefined, message: 'There must be at least one line between sections.'}; }
+        // The separator names should be interleaved with the bodies. Extract
+        // them and count lines.
+        for (let s = 1; s < sectionArray.length; s += 5) {
+            let name = sectionArray[s];
+            const args = sectionArray[s + 1];
+            const from = sectionArray[s + 2];
+            const type = sectionArray[s + 3][0];
+            const body = sectionArray[s + 4];
+            // If this is the mode, replace the name with 'init' for the purpose of
+            // defining variables.
 
-            // The separator names should be interleaved with the bodies. Extract
-            // them and count lines.
-            for (let s = 1; s < sectionArray.length; s += 5) {
-                let name = sectionArray[s];
-                const args = sectionArray[s + 1];
-                const from = sectionArray[s + 2];
-                const type = sectionArray[s + 3][0];
-                const body = sectionArray[s + 4];
-                // If this is the mode, replace the name with 'init' for the purpose of
-                // defining variables.
+            line += 1;
+            if ((name !== 'enter') && (name !== 'pop_mode') && (args !== undefined)) { throw {url:mode.url, lineNumber:line, message:'Only the enter() and pop_mode() sections in a mode may take arguments'}; }
 
-                line += 1;
-                if ((name !== 'enter') && (name !== 'pop_mode') && (args !== undefined)) { throw {url:mode.url, lineNumber:line, message:'Only the enter() and pop_mode() sections in a mode may take arguments'}; }
-
-                if (name === 'pop_mode') {
-                    // Handle both "pop_mode from X" and bare "pop_mode"
-                    if (from) {
-                        // Specific source mode handler
-                        const otherMode = from.replace(/^from[ ]*/, '');
-                        if ((otherMode[0] === '_' || otherMode[0] === '$') && ! (internalMode || isOS)) { throw {url:mode.url, lineNumber:line, message:'Illegal mode name in pop_mode() from section: "' + otherMode + '"'}; }
-                        name = name + 'From' + otherMode;
-                        sectionTable[name] = {pyxlCode: '', args: args || '()', jsCode: '', offset: 0};
-                    } else {
-                        // Catch-all pop_mode handler for any source mode. Store under the plain key
-                        // and generate specific wrappers after compilation.
-                        sectionTable[name] = {pyxlCode: body, args: args || '()', jsCode: '', offset: line};
-                        line += countLines(body);
-                        continue;
-                    }
+            if (name === 'pop_mode') {
+                // Handle both "pop_mode from X" and bare "pop_mode"
+                if (from) {
+                    // Specific source mode handler
+                    const otherMode = from.replace(/^from[ ]*/, '');
+                    if ((otherMode[0] === '_' || otherMode[0] === '$') && ! (internalMode || isOS)) { throw {url:mode.url, lineNumber:line, message:'Illegal mode name in pop_mode() from section: "' + otherMode + '"'}; }
+                    name = name + 'From' + otherMode;
+                    sectionTable[name] = {pyxlCode: '', args: args || '()', jsCode: '', offset: 0};
+                } else {
+                    // Catch-all pop_mode handler for any source mode. Store under the plain key
+                    // and generate specific wrappers after compilation.
+                    sectionTable[name] = {pyxlCode: body, args: args || '()', jsCode: '', offset: line};
+                    line += countLines(body);
+                    continue;
                 }
-                
-                const section = sectionTable[(doubleLineChars.indexOf(type) !== -1) ? 'init' : name];
-                if (section === undefined) { throw {url:mode.url, lineNumber:line, message:'Illegal section name: "' + name + '"'}; }
-                section.pyxlCode = body;
-                section.offset = line;
-                section.args = args || '()';
-                line += countLines(body);
             }
-            
-        } else {
-            sectionTable.frame.pyxlCode = file;
+
+            const section = sectionTable[(doubleLineChars.indexOf(type) !== -1) ? 'init' : name];
+            if (section === undefined) { throw {url:mode.url, lineNumber:line, message:'Illegal section name: "' + name + '"'}; }
+            section.pyxlCode = body;
+            section.offset = line;
+            section.args = args || '()';
+            line += countLines(body);
         }
 
         let wrappedPopModeFromCode = '', pop_modeBindings = '';

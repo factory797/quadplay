@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- python -*-
 
-import argparse, sys, os, types, shutil, tempfile, stat, workjson, fnmatch
+import argparse, sys, os, types, shutil, tempfile, stat, workjson, fnmatch, hashlib, io, json, re, urllib.request, urllib.error, zipfile, importlib.util
 from quaddepend import quaddepend, depend_asset
 
 # This implementation needs f-strings from Python 3.6
@@ -54,6 +54,46 @@ def write_text_file(filename, contents):
    f.close()
 
 
+
+
+
+
+def engine_quadpath(args: argparse.Namespace) -> str:
+   return args.quadpath
+
+
+
+
+def add_engine_arguments(parser: argparse.ArgumentParser) -> None:
+   pass
+
+
+# Files and directories in console/ that exported games do not need, because they are
+# part of the IDE only. Paths are relative to console/.
+CONSOLE_IGNORE_FILES = ['launcher', 'templates',
+                        'ace', 'lib/dagre.min.js',
+                        'quadplay-ide*.js',
+                        'quadplay-runtime-gpu.c',
+                        'wraps/carbon.png', 'wraps/oak.jpg', 'wraps/strips.png', 'wraps/walnut_burl.jpg']
+CONSOLE_IGNORE_PATTERNS = ('.DS_Store', '*~', '#*', '*.psd', '*.kra', 'Makefile', '*.zip', '*.pyc', '__pycache__')
+
+
+def console_ignore(quadpath: str):
+   """A shutil.copytree ignore function that selects the console/ files an exported
+   game ships."""
+   console = os.path.join(quadpath, 'console')
+   standard_ignore = shutil.ignore_patterns(*CONSOLE_IGNORE_PATTERNS)
+
+   def ignore(dir: str, files: list[str]) -> set[str]:
+      result = set(standard_ignore(dir, files))
+      for f in files:
+         rel_path = os.path.relpath(os.path.join(dir, f), console)
+         if any(fnmatch.fnmatch(rel_path, pattern) for pattern in CONSOLE_IGNORE_FILES):
+            result.add(f)
+      return result
+   return ignore
+
+
 # Source code for the index.html page when making a standalone program
 def generate_standalone(args, out_path, game_path, game_title):
    # Get the favicon path and copy it
@@ -71,7 +111,8 @@ def generate_standalone(args, out_path, game_path, game_title):
     <link rel="apple-touch-icon" href="{favicon_rel_path}">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <!-- translucent hides content under notch -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   </head>
   <body style="margin: 0; background: #000; position: absolute; top: 0; bottom: 0; left: 0; right: 0">
@@ -118,7 +159,8 @@ def generate_remote(args, out_path, game_path, game_title):
     <link rel="apple-touch-icon" href="{favicon_rel_path}">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <!-- translucent hides content under notch -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   </head>
   <body style="margin: 0; background: #000; position: absolute; top: 0; bottom: 0; left: 0; right: 0">
@@ -178,7 +220,9 @@ def export(args):
    out_subdir = os.path.basename(os.path.dirname(game_path))
 
    out_url = out_subdir + '/' + os.path.basename(game_path)
-   
+
+   args.quadpath = engine_quadpath(args)
+
    (game_dependency_list, game_title) = get_game_dependency_list(args, game_path)
 
    if os.path.exists(out_path):
@@ -195,38 +239,18 @@ def export(args):
        else: os.makedirs(out_path, exist_ok = True)
    
    if not args.noquad:
-      # Files and directories in console/ that are not needed for exported games
-      # because they are part of the IDE only
-      ignore_files = ['launcher', 'templates',
-                      'ace', 'lib/dagre.min.js',
-                      'quadplay-ide*.js',
-                      'quadplay-runtime-gpu.c',
-                      'wraps/carbon.png', 'wraps/oak.jpg', 'wraps/strips.png', 'wraps/walnut_burl.jpg']
-
-      def custom_ignore(dir, files):
-          # First get the standard ignore patterns
-          standard_ignore = shutil.ignore_patterns('.DS_Store', '*~', '#*', '*.psd', '*.kra', 'Makefile', '*.zip', '*.pyc', '__pycache__')(dir, files)
-          # Then check against our custom patterns
-          result = set()
-          for f in files:
-              full_path = os.path.join(dir, f)
-              rel_path = os.path.relpath(full_path, os.path.join(args.quadpath, 'console'))
-              if any(fnmatch.fnmatch(rel_path, pattern) for pattern in ignore_files):
-                  result.add(f)
-          return result.union(standard_ignore)
-
       # Recursively copy everything from 'console/' to out_path
       # Do this before copying individual dependencies because
       # shutil.copytree can't take the dirs_exist_ok=True parameter
       # until Python 3.8 and the dependencies create the console dir
       if args.dry_run:
          print('cp -r ' + os.path.join(args.quadpath, 'console') + ' ' + os.path.join(out_path, ''))
-         for f in ignore_files:
+         for f in CONSOLE_IGNORE_FILES:
              print('rm -rf ' + os.path.join(out_path, 'console/' + f))
       else:             
           shutil.copytree(os.path.join(args.quadpath, 'console'),
                           os.path.join(out_path, 'console'),
-                          ignore = custom_ignore)
+                          ignore = console_ignore(args.quadpath))
       
       generate_standalone(args, out_path, out_url, game_title)
    else:
@@ -329,6 +353,7 @@ if __name__== '__main__':
    parser.add_argument('--noquad', action='store_true', default=False, help='reduce the export size by making referencing the public quadplay distribution instead of embedding it.')
    parser.add_argument('--dry-run', '-n', action='store_true', default=False, help='print the files that would be created but do not touch the filesystem.')
    parser.add_argument('--force', '-f', action='store_true', default=False, help='Overwrite the destination if it already exists.')
+   add_engine_arguments(parser)
 
    args = parser.parse_args()
 

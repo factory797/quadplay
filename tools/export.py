@@ -95,9 +95,9 @@ def console_ignore(quadpath: str):
 
 
 # Source code for the index.html page when making a standalone program
-def generate_standalone(args, out_path, game_path, game_title):
+def generate_standalone(args: argparse.Namespace, out_path: str, game_path: str, game_title: str, source_game_path: str) -> None:
    # Get the favicon path and copy it
-   favicon_path, is_game_icon, favicon_size = get_favicon_path(args, game_path)
+   favicon_path, is_game_icon, favicon_size = get_favicon_path(args, source_game_path)
    favicon_rel_path = copy_favicon(args, out_path, favicon_path, is_game_icon)
    
    htmlSource = f"""
@@ -116,7 +116,9 @@ def generate_standalone(args, out_path, game_path, game_title):
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   </head>
   <body style="margin: 0; background: #000; position: absolute; top: 0; bottom: 0; left: 0; right: 0">
-    <iframe src="console/quadplay.html?fastReload=1&game={game_path}&quit=reload" style="width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; border: none" allow="gamepad; fullscreen *; autoplay" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>
+    <!-- fixed black box: iOS skips the top blur -->
+    <div style="position: fixed; left: 0; top: 0; right: 0; height: 12px; background: #000; z-index: 10"></div>
+    <iframe src="console/quadplay.html?fastReload=1&game={game_path}&quit=reload" style="width: 100%; height: calc(100% - 12px); margin: 12px 0 0 0; padding: 0; overflow: hidden; border: none" allow="gamepad; fullscreen *; autoplay" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>
   </body>
 </html>
 """
@@ -143,9 +145,9 @@ def generate_standalone(args, out_path, game_path, game_title):
 
 
 
-def generate_remote(args, out_path, game_path, game_title):
+def generate_remote(args: argparse.Namespace, out_path: str, game_path: str, game_title: str, source_game_path: str) -> None:
    # Get the favicon path and copy it
-   favicon_path, is_game_icon, favicon_size = get_favicon_path(args, game_path)
+   favicon_path, is_game_icon, favicon_size = get_favicon_path(args, source_game_path)
    favicon_rel_path = copy_favicon(args, out_path, favicon_path, is_game_icon)
    
    htmlSource = f"""
@@ -164,10 +166,12 @@ def generate_remote(args, out_path, game_path, game_title):
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   </head>
   <body style="margin: 0; background: #000; position: absolute; top: 0; bottom: 0; left: 0; right: 0">
+    <!-- fixed black box: iOS skips the top blur -->
+    <div style="position: fixed; left: 0; top: 0; right: 0; height: 12px; background: #000; z-index: 10"></div>
     <script>
       document.write('<iframe src="https://factory797.github.io/quadplay/console/quadplay.html#fastReload=1&game=' + 
           (location + '').replace(/\\/[^/]*$/, '/') + 
-          '{game_path}&quit=reload" style="width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; border: none" allow="gamepad; fullscreen *; autoplay" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>');
+          '{game_path}&quit=reload" style="width: 100%; height: calc(100% - 12px); margin: 12px 0 0 0; padding: 0; overflow: hidden; border: none" allow="gamepad; fullscreen *; autoplay" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>');
     </script>
   </body>
 </html>
@@ -252,9 +256,9 @@ def export(args):
                           os.path.join(out_path, 'console'),
                           ignore = console_ignore(args.quadpath))
       
-      generate_standalone(args, out_path, out_url, game_title)
+      generate_standalone(args, out_path, out_url, game_title, game_path)
    else:
-      generate_remote(args, out_path, out_url, game_title)
+      generate_remote(args, out_path, out_url, game_title, game_path)
 
       
    for src in game_dependency_list:

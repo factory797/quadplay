@@ -1,0 +1,110 @@
+Play
+════════════════════════════════════════════════════════════════════════
+
+let agent_array = []
+
+
+// Randomize the trees (and rocks), with biomes
+const TREE_SET = [
+    spritesheet[4][2], spritesheet[0][1], spritesheet[2][1], 
+    spritesheet[3][1], spritesheet[4][1], spritesheet[5][1],
+    spritesheet[3][2], spritesheet[3][2].x_flipped, 
+    spritesheet[6][2].x_flipped, spritesheet[6][2], spritesheet[20][6]]
+
+
+def find_clearing():
+    let idx = ∅
+    while not idx or world_map[idx.x][idx.y] or world_map.layer[1][idx.x][idx.y]:
+        idx = xy(random_integer(0, world_map.size.x - 1), random_integer(0, world_map.size.y - 1))
+    return idx
+    
+
+def random_axis():
+    return round(angle_to_xy(90° random_integer(0, 3)))
+
+
+enter
+────────────────────────────────────────────────────────────────────────
+
+// Fix the larger screen dimension at 384 and then automatically
+// sets the smaller dimension based on aspect ratio every frame.
+// The screen can never be larger than 384 x 384, since the larger
+// dimension is being fixed.
+continuously_set_screen_size_to_window("larger", 384)
+
+set_background(#222)
+
+map_resize(world_map, 40, 40, 2)
+map_generate_maze({
+    map: world_map,
+    straightness: 45%,
+    shortcuts: 20%,
+    coverage: 90%,   
+    wall: {
+        thickness: 2,
+        sprite: spritesheet[4][2]},
+    hall: {
+        thickness: 1,
+        sprite: ∅}})
+
+
+for x < world_map.size.x:
+    for y < world_map.size.y:
+        if world_map[x][y]:
+            world_map[x][y] = array_value(TREE_SET, (½ * 150% noise(3, xy(x + 100, y) / 3) + ½) * size(TREE_SET))
+
+const MAN = spritesheet[25][0]
+for i < 15:
+    const agent = {
+        sprite: spritesheet[random_integer(24, 31)][random_integer(0, 9)],
+        wait: random_integer(8, 30),
+        dir: random_axis(),
+        idx: find_clearing()}
+        
+    world_map.layer[AGENT_LAYER][agent.idx.x][agent.idx.y] = agent.sprite
+    push(agent_array, agent)
+    
+
+
+
+frame
+────────────────────────────────────────────────────────────────────────
+
+// GUI
+preserving_transform:
+    draw_rect(xy(84, 50), xy(164, 90), #FFFB, ∅, ∅, 99)
+    
+    const display = device_control("get_display")
+    draw_text({
+        font: font,
+        text: unparse({display: display, SCREEN_SIZE: SCREEN_SIZE, private_views: size(VIEW_ARRAY) > 1}, 3),
+        // Offset to hide the curly brace from the top-level object being printed
+        pos: xy(-8, 0),
+        color: #000,
+        x_align: "left",
+        y_align: "top",
+        z:100})
+
+
+preserving_transform:
+    // Move the agents
+    for agent in agent_array:
+        if mode_frames mod agent.wait == 0:
+            // Remove from map
+            world_map.layer[AGENT_LAYER][agent.idx.x][agent.idx.y] = ∅
+            
+            // Look at new location
+            const new_idx = agent.idx + agent.dir
+            if world_map.layer[WALL_LAYER][new_idx.x][new_idx.y] or world_map.layer[AGENT_LAYER][new_idx.x][new_idx.y]:
+                // New location is blocked: turn randomly in place
+                agent.dir = random_axis()
+            else:
+                // New location was empty relocate
+                agent.idx = new_idx
+                
+            // Put back on map
+            world_map.layer[AGENT_LAYER][agent.idx.x][agent.idx.y] = agent.sprite
+            
+    
+    set_transform(½(SCREEN_SIZE - world_map.size_pixels))
+    draw_map(world_map)   

@@ -1,0 +1,35 @@
+#!/bin/sh
+# Pyxlscript language server for macOS and Linux: speaks LSP over standard input and output and exits with the server's status.
+# Usage: lsp_server [--engine ENGINE] [ARGUMENT...]. ENGINE is a centroid engine; the default is centroid's default.
+# Runs the server's scripts, in order, on the vendored centroid. lsp_server_main.js is the entry script and comes last.
+
+lsp=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
+engine=
+if [ "$1" = --engine ]; then
+    if [ $# -lt 2 ]; then
+        echo "lsp_server: --engine needs a value" >&2
+        exit 2
+    fi
+    engine=$2
+    shift 2
+fi
+exec "$lsp/../vendor/centroid/centroid" ${engine:+--engine "$engine"} \
+    "$lsp/node_api.js" \
+    "$lsp/browser_globals.js" \
+    "$lsp/../../console/WorkJSON.js" \
+    "$lsp/../../console/vendor/vectorify.js" \
+    "$lsp/../../console/quadplay-load.js" \
+    "$lsp/../../console/pyxlscript-compiler.js" \
+    "$lsp/../../console/game-json-checks.js" \
+    "$lsp/api_index.js" \
+    "$lsp/calls.js" \
+    "$lsp/definitions.js" \
+    "$lsp/game_files.js" \
+    "$lsp/protocol.js" \
+    "$lsp/paths.js" \
+    "$lsp/lsp_server.js" \
+    "$lsp/compile.js" \
+    "$lsp/assist.js" \
+    "$lsp/navigate.js" \
+    "$lsp/lsp_server_main.js" \
+    -- "$@"

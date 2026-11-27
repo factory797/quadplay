@@ -903,17 +903,44 @@ function getAvailableEmulatorScreenSize() {
         }
         break;
         
+    case 'Maximal':
+    case 'Windowed':
+        {
+            // Keep the screen inside the safe area: away from the rounded
+            // corners and home indicator at the bottom in portrait, and
+            // from the rounded corners and sensor housing at the sides in landscape
+            const inset = getSafeAreaInsets();
+            if (window.matchMedia('(orientation: portrait)').matches) {
+                availableHeight -= inset.bottom;
+            } else {
+                availableWidth -= 2 * Math.max(inset.left, inset.right);
+            }
+        }
+        break;
+
     case 'WideIDE':
     case 'IDE':
     case 'Ghost':
-    case 'Maximal':
-    case 'Windowed':
     case 'Test':
         // Use full emulator div bounds
         break;
     }
     
     return {x: availableWidth, y: availableHeight};
+}
+
+
+const safeAreaProbe = document.createElement('div');
+safeAreaProbe.style.cssText = 'position: fixed; visibility: hidden; pointer-events: none; ' +
+    'padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+
+/* The CSS safe area insets in CSS px. They are nonzero on iOS when the page
+   uses viewport-fit=cover, and zero elsewhere. */
+function getSafeAreaInsets() {
+    if (! safeAreaProbe.parentNode) { document.body.appendChild(safeAreaProbe); }
+    const style = getComputedStyle(safeAreaProbe);
+    return {top: parseFloat(style.paddingTop), right: parseFloat(style.paddingRight),
+            bottom: parseFloat(style.paddingBottom), left: parseFloat(style.paddingLeft)};
 }
 
 /* Choose the most appropriate layout for the aspect ratio and scaling factor. */
@@ -1001,8 +1028,10 @@ function onResize() {
             const scale = computeSnappedIntegerScaling(availableSize.x, availableSize.y);
             const zoom = setScreenBorderScale(screenBorder, scale);
             
-            // Center the screen horizontally for all modes
-            screenBorder.style.left = Math.round((availableSize.x / zoom - screenBorder.offsetWidth) / 2) + 'px';            
+            // Center the screen horizontally for all modes. Maximal and Windowed
+            // reduce the available width by equal side insets, so center on the full width.
+            const centeringWidth = (uiMode === 'Maximal' || uiMode === 'Windowed') ? document.getElementById('emulator').clientWidth : availableSize.x;
+            screenBorder.style.left = Math.round((centeringWidth / zoom - screenBorder.offsetWidth) / 2) + 'px';
             screenBorder.style.transformOrigin = 'center';
 
             // Handle vertical positioning and transform origin based on UI mode
@@ -1023,10 +1052,12 @@ function onResize() {
                     editorPane.style.top = '';
                 }
             } else {
-                // Ghost, Maximal, Windowed modes: center vertically
+                // Ghost, Maximal, Windowed modes: center vertically, above the
+                // bottom safe area inset in portrait
                 const isKiosk = getQueryString('kiosk') === '1';
                 const headerBar = isKiosk ? 0 : document.getElementById('header').offsetHeight;
-                screenBorder.style.top = Math.round((windowHeight - screenBorder.offsetHeight * zoom - headerBar - 2) / (2 * zoom)) + 'px';
+                const bottomInset = (uiMode !== 'Ghost' && gbMode) ? getSafeAreaInsets().bottom : 0;
+                screenBorder.style.top = Math.round((windowHeight - bottomInset - screenBorder.offsetHeight * zoom - headerBar - 2) / (2 * zoom)) + 'px';
             }
         }
         break;

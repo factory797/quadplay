@@ -121,7 +121,9 @@ function onExpanderClick(event) {
 
 
 // Used when the on-screen profiler is enabled
-const onScreenHUDDisplay = {time: {frame:0, logic:0, physics:0, graphics:0, gpu: 0, browser:0, refresh:0}};
+const onScreenHUDDisplay = {
+    time: {frame:0, logic:0, physics:0, graphics:0, gpu: 0, browser:0, refresh:0},
+    sharedArrayBuffer: self.crossOriginIsolated};
 
 function updateDebugger(showHTML) {
     const frame = profiler.smoothFrameTime.get();

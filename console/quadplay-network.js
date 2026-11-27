@@ -13,7 +13,7 @@ let myOnlineName;
 const NET_ID_PREFIX = 'qp000';
 const MAX_ONLINE_NAME_LENGTH = 7;
 
-const onlineQRCode = new QRCode('onlineQRCode', {correctLevel: QRCode.CorrectLevel.H, width:128, height:128});
+const onlineQRCode = new QRCode('onlineQRCode', {correctLevel: QRCode.CorrectLevel.M, width:128, height:128});
 
 // Expose as read-only to the runtime
 Object.defineProperty(QRuntime, 'HOST_CODE', {
@@ -561,30 +561,19 @@ function onCopyHostCodeButton() {
 
 
 function computeHostingURL() {
-    // Remove arguments that would trigger a specific game
-    let url = location.href;
-
-    if (url.startsWith('http://127.0.0.1:')) {
+    let url;
+    if (location.href.startsWith('http://127.0.0.1:')) {
         // Use public quadplay
-        url = 'https://factory797.github.io/quadplay/console/app.html?'
-    }
-
-    // Ensure we're using the app framing
-    url = url.replace('quadplay.html', 'app.html');
-    
-    url = url.replace(/(name|IDE|game|autoplay)=[^&]+/g, '').replace(/&&+/g, '&');
-    if (url.indexOf('?') === -1) {
-        url += '?';
-    }
-
-    if (! url.endsWith('?') && ! url.endsWith('&')) {
-        url += '&';
+        url = 'https://factory797.github.io/quadplay/console/app.html';
+    } else if (isQuadserver) {
+        // The quadplay server redirects its root to app.html
+        url = location.origin + '/';
+    } else {
+        url = location.origin + location.pathname.replace('quadplay.html', 'app.html');
     }
 
     // The host argument
-    url += 'host=' + QRuntime.HOST_CODE.replace(/, /g, ',').replace(/ /g, '_');
-
-    return url;
+    return url + '?host=' + QRuntime.HOST_CODE.replace(/, /g, ',').replace(/ /g, '_');
 }
 
 function onCopyHostURLButton() {

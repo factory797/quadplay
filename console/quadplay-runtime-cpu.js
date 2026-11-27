@@ -5961,13 +5961,21 @@ function $onScreenDrawBarGraph(title, value, color, i) {
         clipX2:  SCREEN_SIZE.x - 1,
         clipY2:  SCREEN_SIZE.y - 1
     });
-    
+
+    $onScreenDrawText(title + ' ' + format_number(value, ' 0.0') + 'ms', color, i);
+}
+
+/** Draws one line of on-screen profiler HUD text in row `i`.
+    @param {string} str
+    @param {number} color 16-bit color
+    @param {number} i */
+function $onScreenDrawText(str, color, i) {
     $addGraphicsCommand({
         opcode:  'TXT',
-        str:     title + ' ' + format_number(value, ' 0.0') + 'ms',
+        str:     str,
         fontIndex: $font8.$index[0],
         x:       1,
-        y:       y1,
+        y:       i * 14 + 1,
         z:       4000,
         color:   0xF000,
         outline: color,
@@ -10946,6 +10954,7 @@ function $show() {
             if ($onScreenHUDDisplay.time.browser > 0) {
                 $onScreenDrawBarGraph('  Browser:', $onScreenHUDDisplay.time.browser, 0xFAAA, 5);
             }
+            $onScreenDrawText('  SharedArrayBuffer: ' + ($onScreenHUDDisplay.sharedArrayBuffer ? 'on' : 'off'), 0xFAAA, 6);
         }
         
         const backgroundSpritesheetIndex = $background.spritesheet ? $background.spritesheet.$index[0] : undefined;

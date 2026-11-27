@@ -32,7 +32,11 @@
       // Assigned once quadplayStorage has loaded, at the end of this file.
       let forceReloadEverything = false;
 
-      const useIDE = (getQueryString('IDE') === '1') || false;
+      // Bit field: 1 = IDE, 2 = mobile debug, 4 = on-screen profiler. Other bits are undefined.
+      const devFlags = parseInt(getQueryString('dev') || '0', 10) || 0;
+      const useIDE = (devFlags & 1) !== 0;
+      const useMobileDebug = (devFlags & 2) !== 0;
+      const useProfilerHUD = (devFlags & 4) !== 0;
       
       /* Returns null if the query is not specified */
       function getQueryString(field) {
@@ -354,7 +358,7 @@
 
           if (isMobile) { document.write(`<div style="display: inline-block; width: 8px"></div>`); }
 
-          makeRadio(`<img src="${getQueryString('IDE') === '1' ? 'icons/ui-touchscreen.png' : 'icons/ui-touchscreen-fullscreen.png'}" width="26" style="position:relative; top:-2px">`, 'emulatorUIButton', false, 'title="Touch Screen"', 'ui');
+          makeRadio(`<img src="${useIDE ? 'icons/ui-touchscreen.png' : 'icons/ui-touchscreen-fullscreen.png'}" width="26" style="position:relative; top:-2px">`, 'emulatorUIButton', false, 'title="Touch Screen"', 'ui');
 
           // Move the buttons away from the corner, which may be curved on mobile
           if (isMobile) { document.write(`<div style="display: inline-block; width: 5px"></div>`); }
@@ -1346,7 +1350,8 @@
             {url: 'quadplay-ide-constant.js', ide: true, forceReload: true},
             {url: 'quadplay-ide-mode-diagram.js', ide: true, forceReload: true},
             {url: 'quadplay-ide-help.js', ide: true, forceReload: true},
-            {url: 'quadplay-ide-debug.js', ide: true, forceReload: true},
+            // The on-screen profiler needs updateDebugger and onScreenHUDDisplay without the IDE
+            {url: 'quadplay-ide-debug.js', ide: ! useProfilerHUD, forceReload: true},
             {url: 'quadplay-ide-vcs.js', ide: true, forceReload: true},
             {url: 'quadplay-ide.js', ide: true, forceReload: true},
             {url: 'quadplay-network.js', forceReload: useIDE},

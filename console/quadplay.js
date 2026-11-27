@@ -469,7 +469,7 @@ let welcomeScreenChallenge = ! useIDE;
    screen, where navigator.standalone is true. */
 function installRequirementMessage() {
     const usesPersistence = resourceStats.usesAPI['save_local'] || resourceStats.usesAPI['load_local'];
-    if (! (isSafari && isMobile && usesPersistence && getQueryString('game') && navigator.standalone !== true)) {
+    if (! (isSafari && isMobile && usesPersistence && getQueryString('game') && navigator.standalone !== true && ! useMobileDebug)) {
         return undefined;
     }
 
@@ -643,6 +643,32 @@ function unlockAudio() {
         source.noteOn(0);
     } else {
         source.start(0);
+    }
+
+    if (isSafari) { playLoadedSoundsSilently(); }
+}
+
+
+// Sounds are sealed objects, so the played flag lives in a set.
+const silentlyPlayedSoundSet = new WeakSet();
+
+// Safari delays the first playback of each sound. Play each loaded sound
+// once at zero gain for 50 ms.
+function playLoadedSoundsSilently() {
+    const silentGain = audioContext.createGain();
+    silentGain.gain.value = 0;
+    silentGain.connect(audioContext.destination);
+
+    for (const key in assetCache) {
+        const sound = assetCache[key];
+        if (sound && sound.$type === 'sound' && sound.$buffer && ! silentlyPlayedSoundSet.has(sound)) {
+            silentlyPlayedSoundSet.add(sound);
+            const source = audioContext.createBufferSource();
+            source.buffer = sound.$buffer;
+            source.connect(silentGain);
+            source.start(0);
+            source.stop(audioContext.currentTime + 0.05);
+        }
     }
 }
 
@@ -1285,7 +1311,7 @@ let alreadyInPlayButtonAttempt = false;
 // skipStartAnimation = Used when the game was exported with no sizzle or has been triggered by QRuntime.launch_game()
 // args = array of arguments to pass to the new program
 function onPlayButton(slow, skipStartAnimation, args, callback) {
-    if (isSafari && ! isMobile) { unlockAudio(); }
+    if (isSafari) { unlockAudio(); }
     emulatorKeyboardInput.focus({preventScroll:true});
 
     if (! slow) {
@@ -3089,11 +3115,11 @@ function mainLoopStep() {
    
     // Only update the profiler display periodically, because doing so
     // takes about 2ms of frame time on a midrange modern computer.
-    if (useIDE && (((QRuntime.mode_frames - 1) % (8 * QRuntime.$graphicsPeriod) === 0) ||
+    if ((useIDE || useProfilerHUD) && (((QRuntime.mode_frames - 1) % (8 * QRuntime.$graphicsPeriod) === 0) ||
          (targetFramerate < PLAY_FRAMERATE) ||
          (emulatorMode === 'step'))) {
 
-        const showHTML = (uiMode === 'Test') || (uiMode === 'IDE') || (uiMode === 'WideIDE');
+        const showHTML = useIDE && ((uiMode === 'Test') || (uiMode === 'IDE') || (uiMode === 'WideIDE'));
         updateDebugger(showHTML);
     }
     
@@ -3173,7 +3199,7 @@ function reloadRuntime(oncomplete) {
         QRuntime.$debugWatchEnabled  = document.getElementById('debugWatchEnabled').checked && useIDE;
         QRuntime.$showEntityBoundsEnabled = document.getElementById('showEntityBoundsEnabled').checked && useIDE;
         QRuntime.$showPhysicsEnabled = document.getElementById('showPhysicsEnabled').checked && useIDE;
-        QRuntime.$onScreenHUDEnabled = document.getElementById('onScreenHUDEnabled').checked && useIDE;
+        QRuntime.$onScreenHUDEnabled = useProfilerHUD || (document.getElementById('onScreenHUDEnabled').checked && useIDE);
         QRuntime.$debug_watch        = useIDE ? debug_watch : function () {};
         QRuntime.$debug_print        = useIDE ? debug_print : function () {};
         QRuntime.assert              = assert;
@@ -3188,7 +3214,7 @@ function reloadRuntime(oncomplete) {
         QRuntime.$Physics            = Matter;
         QRuntime.$updateHostCodeCopyRuntimeDialogVisiblity = updateHostCodeCopyRuntimeDialogVisiblity;
         QRuntime.$fontMap            = fontMap;
-        QRuntime.$onScreenHUDDisplay = useIDE ? onScreenHUDDisplay : undefined;
+        QRuntime.$onScreenHUDDisplay = (useIDE || useProfilerHUD) ? onScreenHUDDisplay : undefined;
 
         QRuntime.$pauseAllSounds     = pauseAllSounds;
         QRuntime.$resumeAllSounds    = resumeAllSounds;
@@ -4131,9 +4157,11 @@ setTimeout(function () {
         new QRCode('serverQRCode',
             {width:  256,
             height: 256,
-            colorDark: "rgba(0,0,0,0)",
+            // The library draws a 1 px stroke around each module in the module's color.
+            // A transparent dark color does not cover the strokes of light neighbors.
+            colorDark: "#000",
             colorLight: "#eee",
-            correctLevel: QRCode.CorrectLevel.H
+            correctLevel: QRCode.CorrectLevel.M
             });});
 
 setTimeout(updateControllerIcons, 100);
@@ -4383,18 +4411,16 @@ function loadGameAndConfigureUI(url, callback, loadFast, noUpdateCode) {
     // Let the boot screen show before appending in the following code
     const loadFunction = function() {
         {
-            let serverURL = location.origin + location.pathname;
-            // Remove common subexpression for shorter URLs
-            if (url.substring(0, serverURL.length) === serverURL) {
-                url = url.substring(serverURL.length);
-            }
-            
             // Remove redundant filename for shorterURLs
             url = url.replace(/([^\/:=&]+)\/([^\/:=&]+?)\.game\.json$/, function (match, path, filename) {
                 return (path === filename) ? path + '/' : match;
             });
-            
-            serverURL += '?game=' + url;
+
+            // The server redirects its root to quadplay.html, which allows a short
+            // URL with the quad:// prefix for the QR code
+            const quadURLPrefix = location.origin + getQuadPath();
+            const shortGameURL = url.startsWith(quadURLPrefix) ? 'quad://' + url.substring(quadURLPrefix.length) : url;
+            const serverURL = location.origin + '/?game=' + shortGameURL + '&dev=2';
 
             if (/^http:\/\/(127\.0\.0\.1|localhost):/.test(serverURL)) {
                 document.getElementById('serverURL').innerHTML =

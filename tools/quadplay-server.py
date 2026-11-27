@@ -105,6 +105,7 @@ doc_query_webpath = None
 game_query_webpath = None
 config_query_webpath = None
 update_progress_query_webpath = None
+app_webpath = ''
 
 # Subdirectories of server_root_filepath that are permitted for http access.
 # These are relative to server_root_filepath and contain a leading slash because
@@ -248,7 +249,7 @@ def parse_args():
         "-p",
         "--port",
         type=int,
-        default=8000,
+        default=1989,
         help="Port to run the server on."
     )
 
@@ -720,6 +721,15 @@ class QuadplayHTTPRequestHandler(SimpleHTTPRequestHandler):
         webpath = os.path.normpath(path_parts[0]).replace('\\', '/')
         query = path_parts[1] if len(path_parts) > 1 else ''
 
+        # Short URL for QR codes: redirect the root to app.html. The page loads
+        # scripts and icons by paths relative to console/, so it cannot be served
+        # at the root directly.
+        if webpath == '/':
+            self.send_response(302)
+            self.send_header('Location', app_webpath + ('?' + query if query else ''))
+            self.end_headers()
+            return
+
         #print('-----------------------------')
         #print('GET ' + path_parts[0])
         #print(' webpath = ' + webpath)
@@ -1112,6 +1122,7 @@ config_query_webpath = asset_query_webpath + '/console/_config.json'
 script_query_webpath = asset_query_webpath + '/console/_scripts.json'
 update_progress_query_webpath = asset_query_webpath + '/console/_update_progress.json'
 doc_query_webpath = asset_query_webpath + '/console/_docs.json'
+app_webpath = asset_query_webpath + '/console/app.html'
 quad_filepath = remove_leading_slash(webpath_allowlist[0])
 asset_query_webpath += '/console/_assets.json'
 
@@ -1289,7 +1300,7 @@ def main():
     elif args.play:
         url += '&mode=Windowed'
     else:
-        url += '&IDE=1'
+        url += '&dev=1'
 
     if args.offline:
         url += '&offline=1'

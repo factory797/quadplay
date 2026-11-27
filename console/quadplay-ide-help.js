@@ -15,8 +15,22 @@ function updateProgramDocumentation() {
         return;
     }
     
-    // Markdeep source for the help pane
-    let mdSource = `<meta charset="utf-8">\n      **${gameSource.json.title} Globals Documentation**\n     ${gameSource.json.developer}\n\n`;
+    // Markdeep 2 source for the help pane. The first line contains the options,
+    // stylesheets, and the Markdeep script, and ends in <plaintext>.
+    const docPath = makeURLAbsolute('', 'quad://doc/');
+    const styleRules = 'body {left: 8px} ' +
+        '.md h1 {font-size: 24px} ' +
+        '.md h2:before, .md h3:before, .md h4:before {content: none} ' +
+        '.md h2 {font-size: 28px; font-weight: 800} ' +
+        '.md h3 {font-size: 22px; font-weight: normal; font-color: #DDD} ' +
+        '.md h4 {font-size: 20px; font-weight: normal; font-color: #DDD}';
+    let mdSource = '<meta charset="utf-8">' +
+        `<script>( window.markdeepOptions ||=[] ).push({tocStyle:'short', definitionStyle:'long', inlineCodeLang: 'PyxlScript'});</script>` +
+        `<link rel="stylesheet" href="${docPath}slate.css">` +
+        `<link rel="stylesheet" href="${docPath}manual.css">` +
+        `<style>${styleRules}</style>` +
+        `<script src="${docPath}markdeep2.min.js" charset="utf-8" markdeep="2"></script><plaintext>\n` +
+        `      **${gameSource.json.title} Globals Documentation**\n     ${gameSource.json.developer}\n\n`;
 
     mdSource += '# Constants\n\n';
 
@@ -38,21 +52,6 @@ function updateProgramDocumentation() {
         }
     }
 
-    const docPath = makeURLAbsolute('', 'quad://doc/');
-    // Escape quotes to avoid ending the srcdoc prematurely
-    mdSource += `
-<script>markdeepOptions = {tocStyle:'short', definitionStyle:'long', inlineCodeLang: 'PyxlScript'};</script>
-<link rel="stylesheet" href="${docPath}slate.css">
-<link rel="stylesheet" href="${docPath}manual.css">
-<style>
-body {left: 8px}
-.md h1 {font-size: 24px}
-.md h2:before, .md h3:before, .md h4:before {content: none}
-.md h2 {font-size: 28px; font-weight: 800}
-.md h3 {font-size: 22px; font-weight: normal; font-color: #DDD}
-.md h4 {font-size: 20px; font-weight: normal; font-color: #DDD}
-</style>
-<script src="${docPath}markdeep2.min.js" charset="utf-8"></script>`;
 
     const iframe = document.getElementById('programAPI');
 

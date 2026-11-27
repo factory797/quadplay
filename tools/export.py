@@ -135,7 +135,7 @@ def generate_standalone(args: argparse.Namespace, out_path: str, game_path: str,
   <body style="margin: 0; background: #000; position: absolute; top: 0; bottom: 0; left: 0; right: 0">
     <!-- fixed black box: iOS skips the top blur -->
     <div style="position: fixed; left: 0; top: 0; right: 0; height: 12px; background: #000; z-index: 10"></div>
-    <iframe id="quadplayFrame" src="console/quadplay.html?fastReload=1&game={game_path}&quit=reload" allow="gamepad; fullscreen *; autoplay" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>
+    <iframe id="quadplayFrame" src="console/quadplay.html?fastReload=1&game={game_path}&quit=reload" allow="gamepad; fullscreen *; autoplay; screen-wake-lock" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>
   </body>
 </html>
 """
@@ -189,7 +189,7 @@ def generate_remote(args: argparse.Namespace, out_path: str, game_path: str, gam
     <script>
       document.write('<iframe id="quadplayFrame" src="https://factory797.github.io/quadplay/console/quadplay.html#fastReload=1&game=' + 
           (location + '').replace(/\\/[^/]*$/, '/') + 
-          '{game_path}&quit=reload" allow="gamepad; fullscreen *; autoplay" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>');
+          '{game_path}&quit=reload" allow="gamepad; fullscreen *; autoplay; screen-wake-lock" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>');
     </script>
   </body>
 </html>

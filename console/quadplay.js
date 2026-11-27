@@ -1,7 +1,9 @@
 /* Copyright Shmuel Ravensky. LGPL 3.0 License */
 "use strict";
 
+// Called by the internal release
 
+// Called by the public release
 function isDeployed() {
     return true;
 }
@@ -1226,6 +1228,7 @@ let lastAnimationRequest = 0;
 let lastAnimationInterval = undefined;
 function onStopButton(inReset, preserveNetwork) {
     hideAllRuntimeDialogs();
+    releaseScreenWakeLock();
     conduitNetwork.reset_conduits();
     
     if (! preserveNetwork) {
@@ -1394,6 +1397,7 @@ function onPlayButton(slow, skipStartAnimation, args, callback) {
     
         setErrorStatus('');
         emulatorMode = 'play';
+        acquireScreenWakeLock();
         profiler.reset();
         allow_bloom = true;
 
@@ -2264,11 +2268,52 @@ function onPauseButton() {
         document.getElementById('pauseButton').checked = 1;
         emulatorMode = 'pause';
         releasePointerLock();
+        releaseScreenWakeLock();
         pauseAllSounds();
         clearInterval(lastAnimationRequest);
         lastAnimationInterval = undefined;
     }
 }
+
+
+// SCREEN WAKE LOCK
+// Keep the screen on while a game plays. Browsers provide navigator.wakeLock
+// only in a secure context, and release the lock when the page is hidden.
+/** @type {WakeLockSentinel | null} */
+let screenWakeLock = null;
+let screenWakeLockPending = false;
+
+function acquireScreenWakeLock() {
+    if (! navigator.wakeLock || screenWakeLock || screenWakeLockPending || document.visibilityState !== 'visible') { return; }
+    screenWakeLockPending = true;
+    navigator.wakeLock.request('screen').then(function (lock) {
+        screenWakeLockPending = false;
+        if (emulatorMode !== 'play' && emulatorMode !== 'step') {
+            // Paused or stopped while the request was pending
+            lock.release();
+            return;
+        }
+        screenWakeLock = lock;
+        lock.addEventListener('release', function () {
+            if (screenWakeLock === lock) { screenWakeLock = null; }
+        });
+    }, function (error) {
+        screenWakeLockPending = false;
+        console.error('Screen wake lock request failed: ' + error.message);
+    });
+}
+
+function releaseScreenWakeLock() {
+    if (screenWakeLock) {
+        const lock = screenWakeLock;
+        screenWakeLock = null;
+        lock.release();
+    }
+}
+
+document.addEventListener('visibilitychange', function () {
+    if (emulatorMode === 'play' || emulatorMode === 'step') { acquireScreenWakeLock(); }
+});
 
 /**Shows the system menu or controls menu.
   -  `why`:
@@ -3009,8 +3054,83 @@ function resetTouchInput() {
     QRuntime.touch.pressed_a = QRuntime.touch.released_a = 0;
 }
 
+
+/* Additional profiler HUD data dividing up specific browser timing
+   for quadplay internal development when optimizing the app. Active when
+   deployed is false. */
+/** @type {Object<string, number[]>} */
+const detailedProfiler = {stepInterval: [], stepWork: [], displayInterval: []};
+let detailedProfilerStepStart = 0;
+let detailedProfilerDisplayTime = 0;
+let detailedProfilerDisplayRunning = false;
+
+// A display interval longer than 1.5 refreshes at 60 Hz is a stall
+const DETAILED_PROFILER_STALL_MS = 25;
+
+/** Times of display stalls in the last minute, oldest first
+    @type {number[]} */
+const detailedProfilerStallTimes = [];
+
+/** @param {number[]} array
+    @param {number} value */
+function detailedProfilerPush(array, value) {
+    array.push(value);
+    if (array.length > 60) { array.shift(); }
+}
+
+/** @param {number} time */
+function detailedProfilerDisplayTick(time) {
+    if (detailedProfilerDisplayTime) {
+        const interval = time - detailedProfilerDisplayTime;
+        detailedProfilerPush(detailedProfiler.displayInterval, interval);
+        if (interval > DETAILED_PROFILER_STALL_MS) {
+            detailedProfilerStallTimes.push(time);
+        }
+    }
+    detailedProfilerDisplayTime = time;
+    requestAnimationFrame(detailedProfilerDisplayTick);
+}
+
+function detailedProfilerStartStep() {
+    const now = performance.now();
+    if (detailedProfilerStepStart) {
+        const interval = now - detailedProfilerStepStart;
+        detailedProfilerPush(detailedProfiler.stepInterval, interval);
+    }
+    detailedProfilerStepStart = now;
+    if (! detailedProfilerDisplayRunning) {
+        detailedProfilerDisplayRunning = true;
+        detailedProfilerDisplayTime = 0;
+        requestAnimationFrame(detailedProfilerDisplayTick);
+    }
+}
+
+function detailedProfilerEndStep() {
+    detailedProfilerPush(detailedProfiler.stepWork, performance.now() - detailedProfilerStepStart);
+}
+
+/* {mean, max} of each series in detailedProfiler, and the number of display
+   stalls in the last minute, for the HUD */
+function detailedProfilerSummary() {
+    /** @type {Object<string, {mean: number, max: number}>} */
+    const series = {};
+    for (const key in detailedProfiler) {
+        const array = detailedProfiler[key];
+        let sum = 0, max = 0;
+        for (const value of array) { sum += value; max = Math.max(max, value); }
+        series[key] = {mean: array.length ? sum / array.length : 0, max: max};
+    }
+
+    const oldest = performance.now() - 60000;
+    while (detailedProfilerStallTimes.length > 0 && detailedProfilerStallTimes[0] < oldest) { detailedProfilerStallTimes.shift(); }
+
+    return {series: series, stallsPerMinute: detailedProfilerStallTimes.length};
+}
+
 // Invoked by requestAnimationFrame() or setTimeout. 
 function mainLoopStep() {
+    if (! deployed) { detailedProfilerStartStep(); }
+
     // Keep the callback chain going
     if (emulatorMode === 'play') {
         if (autoPauseEnabled && (Date.now() - lastInteractionTime > IDLE_PAUSE_TIME_MILLISECONDS)) {
@@ -3169,6 +3289,8 @@ function mainLoopStep() {
     if (emulatorMode === 'step') {
         onPauseButton();
     }
+
+    if (! deployed) { detailedProfilerEndStep(); }
 }
 
 
@@ -4453,7 +4575,8 @@ function loadGameAndConfigureUI(url, callback, loadFast, noUpdateCode) {
             // URL with the quad:// prefix for the QR code
             const quadURLPrefix = location.origin + getQuadPath();
             const shortGameURL = url.startsWith(quadURLPrefix) ? 'quad://' + url.substring(quadURLPrefix.length) : url;
-            const serverURL = location.origin + '/?game=' + shortGameURL + '&dev=2';
+            // A phone opened from a developer's IDE is also in developer mode
+            const serverURL = location.origin + '/?game=' + shortGameURL + '&dev=2' + (deployed ? '' : '&developer=1');
 
             if (/^http:\/\/(127\.0\.0\.1|localhost):/.test(serverURL)) {
                 document.getElementById('serverURL').innerHTML =

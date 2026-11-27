@@ -151,6 +151,7 @@ function updateDebugger(showHTML) {
     onScreenHUDDisplay.time.graphics = graphics;
     onScreenHUDDisplay.time.gpu = gpu;
     onScreenHUDDisplay.time.refresh = Math.round(60 / QRuntime.$graphicsPeriod);
+    if (! deployed) { onScreenHUDDisplay.detailedProfile = detailedProfilerSummary(); }
 
     if (! showHTML) {
         // Only update the on-screen profiler values

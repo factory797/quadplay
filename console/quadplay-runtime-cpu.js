@@ -10955,6 +10955,17 @@ function $show() {
                 $onScreenDrawBarGraph('  Browser:', $onScreenHUDDisplay.time.browser, 0xFAAA, 5);
             }
             $onScreenDrawText('  SharedArrayBuffer: ' + ($onScreenHUDDisplay.sharedArrayBuffer ? 'on' : 'off'), 0xFAAA, 6);
+            const $split = $onScreenHUDDisplay.detailedProfile;
+            if ($split) {
+                // Internal: mean/max ms of I = step interval, W = step work,
+                // D = display interval; S = display stalls in the last minute
+                /** @param {string} letter
+                    @param {{mean: number, max: number}} series */
+                const $stat = function (letter, series) { return letter + $Math.round(series.mean) + '/' + $Math.round(series.max); };
+                const $s = $split.series;
+                $onScreenDrawText($stat('I', $s.stepInterval) + ' ' + $stat('W', $s.stepWork) + ' ' +
+                                  $stat('D', $s.displayInterval) + ' S' + $split.stallsPerMinute, 0xFAAA, 7);
+            }
         }
         
         const backgroundSpritesheetIndex = $background.spritesheet ? $background.spritesheet.$index[0] : undefined;

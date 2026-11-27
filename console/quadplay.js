@@ -935,8 +935,10 @@ safeAreaProbe.style.cssText = 'position: fixed; visibility: hidden; pointer-even
     'padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
 
 /* The CSS safe area insets in CSS px. They are nonzero on iOS when the page
-   uses viewport-fit=cover, and zero elsewhere. */
+   uses viewport-fit=cover, and zero elsewhere. Zero in an iframe, because the
+   embedding page applies the insets to the frame. */
 function getSafeAreaInsets() {
+    if (window.self !== window.top) { return {top: 0, right: 0, bottom: 0, left: 0}; }
     if (! safeAreaProbe.parentNode) { document.body.appendChild(safeAreaProbe); }
     const style = getComputedStyle(safeAreaProbe);
     return {top: parseFloat(style.paddingTop), right: parseFloat(style.paddingRight),

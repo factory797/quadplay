@@ -77,6 +77,22 @@ CONSOLE_IGNORE_FILES = ['launcher', 'templates',
                         'wraps/carbon.png', 'wraps/oak.jpg', 'wraps/strips.png', 'wraps/walnut_burl.jpg']
 CONSOLE_IGNORE_PATTERNS = ('.DS_Store', '*~', '#*', '*.psd', '*.kra', 'Makefile', '*.zip', '*.pyc', '__pycache__')
 
+# The page owns the iOS safe area insets because an iframe does not reliably
+# see them. Keep the game frame out of the rounded corners and home indicator:
+# above the bottom inset in portrait, between the side insets in landscape.
+FRAME_STYLE = """    <style>
+      #quadplayFrame {
+        display: block; padding: 0; overflow: hidden; border: none;
+        width: 100%; height: calc(100% - 12px - env(safe-area-inset-bottom)); margin: 12px 0 0 0;
+      }
+      @media (orientation: landscape) {
+        #quadplayFrame {
+          --side: max(env(safe-area-inset-left), env(safe-area-inset-right));
+          width: calc(100% - 2 * var(--side)); height: calc(100% - 12px); margin: 12px var(--side) 0 var(--side);
+        }
+      }
+    </style>"""
+
 
 def console_ignore(quadpath: str):
    """A shutil.copytree ignore function that selects the console/ files an exported
@@ -114,11 +130,12 @@ def generate_standalone(args: argparse.Namespace, out_path: str, game_path: str,
     <!-- translucent hides content under notch -->
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+{FRAME_STYLE}
   </head>
   <body style="margin: 0; background: #000; position: absolute; top: 0; bottom: 0; left: 0; right: 0">
     <!-- fixed black box: iOS skips the top blur -->
     <div style="position: fixed; left: 0; top: 0; right: 0; height: 12px; background: #000; z-index: 10"></div>
-    <iframe src="console/quadplay.html?fastReload=1&game={game_path}&quit=reload" style="width: 100%; height: calc(100% - 12px); margin: 12px 0 0 0; padding: 0; overflow: hidden; border: none" allow="gamepad; fullscreen *; autoplay" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>
+    <iframe id="quadplayFrame" src="console/quadplay.html?fastReload=1&game={game_path}&quit=reload" allow="gamepad; fullscreen *; autoplay" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>
   </body>
 </html>
 """
@@ -164,14 +181,15 @@ def generate_remote(args: argparse.Namespace, out_path: str, game_path: str, gam
     <!-- translucent hides content under notch -->
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+{FRAME_STYLE}
   </head>
   <body style="margin: 0; background: #000; position: absolute; top: 0; bottom: 0; left: 0; right: 0">
     <!-- fixed black box: iOS skips the top blur -->
     <div style="position: fixed; left: 0; top: 0; right: 0; height: 12px; background: #000; z-index: 10"></div>
     <script>
-      document.write('<iframe src="https://factory797.github.io/quadplay/console/quadplay.html#fastReload=1&game=' + 
+      document.write('<iframe id="quadplayFrame" src="https://factory797.github.io/quadplay/console/quadplay.html#fastReload=1&game=' + 
           (location + '').replace(/\\/[^/]*$/, '/') + 
-          '{game_path}&quit=reload" style="width: 100%; height: calc(100% - 12px); margin: 12px 0 0 0; padding: 0; overflow: hidden; border: none" allow="gamepad; fullscreen *; autoplay" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>');
+          '{game_path}&quit=reload" allow="gamepad; fullscreen *; autoplay" msallowfullscreen="true" allowfullscreen="true" webkitallowfullscreen="true"></iframe>');
     </script>
   </body>
 </html>

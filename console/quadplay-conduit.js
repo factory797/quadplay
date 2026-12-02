@@ -958,35 +958,36 @@ function connect_to_discovery_server(conduit, group_netid) {
         return (conduit.$status !== 'closed') && (conduit.$discovery_dataconnection === dataconnection);
     }
 
-    {
-        const peerConnection = dataconnection.peerConnection;
-        diagnostic.ice_state = peerConnection.iceConnectionState;
+    const peerConnection = dataconnection.peerConnection;
+    diagnostic.ice_state = peerConnection.iceConnectionState;
 
-        peerConnection.addEventListener('iceconnectionstatechange', function () {
-            if (isCurrentAttempt()) {
-                diagnostic.ice_state = peerConnection.iceConnectionState;
-            }
-        });
-
-        peerConnection.addEventListener('icecandidate', function (event) {
-            // The event that ends gathering has no candidate
-            if (! event.candidate || ! event.candidate.candidate) { return; }
-
-            // RFC 5245 candidate-attribute:
-            // foundation component transport priority address port "typ" type ...
-            const part = event.candidate.candidate.split(' ');
-            const address = part[4];
-            const type = part[7];
-            if (type === 'host' || type === 'srflx' || type === 'relay') {
-                diagnostic['ice_' + type] = true;
-            }
-
-            // The server reflexive address is this node's public address. Record IPv4 only.
-            if (type === 'srflx' && address.indexOf(':') === -1) {
-                diagnostic.public_address = address;
-            }
-        });
+    function recordIceState() {
+        if (isCurrentAttempt()) {
+            diagnostic.ice_state = peerConnection.iceConnectionState;
+        }
     }
+
+    function recordIceCandidate(event) {
+        // The event that ends gathering has no candidate
+        if (! event.candidate || ! event.candidate.candidate) { return; }
+
+        // RFC 5245 candidate-attribute:
+        // foundation component transport priority address port "typ" type ...
+        const part = event.candidate.candidate.split(' ');
+        const address = part[4];
+        const type = part[7];
+        if (type === 'host' || type === 'srflx' || type === 'relay') {
+            diagnostic['ice_' + type] = true;
+        }
+
+        // The server reflexive address is this node's public address. Record IPv4 only.
+        if (type === 'srflx' && address.indexOf(':') === -1) {
+            diagnostic.public_address = address;
+        }
+    }
+
+    peerConnection.addEventListener('iceconnectionstatechange', recordIceState);
+    peerConnection.addEventListener('icecandidate', recordIceCandidate);
 
     /* Close this attempt so that a retry can replace it */
     function abandonAttempt() {
@@ -1043,9 +1044,8 @@ function connect_to_discovery_server(conduit, group_netid) {
                 return;
             }
 
-            // peer.js removes the peerConnection when the remote peer leaves
-            const peerConnection = dataconnection.peerConnection;
-            const negotiating = peerConnection && (peerConnection.iceConnectionState !== 'new');
+            // peer.js removes dataconnection.peerConnection when the remote peer leaves
+            const negotiating = dataconnection.peerConnection && (peerConnection.iceConnectionState !== 'new');
 
             if (created || ! negotiating) {
                 // This node is now the discovery server, or the existing discovery
@@ -1062,7 +1062,7 @@ function connect_to_discovery_server(conduit, group_netid) {
     let timeoutId = setTimeout(discoveryTimeout, conduitNetwork.DISCOVERY_CONNECTION_TIMEOUT_SECONDS * 1000);
 
     // Success handler
-    dataconnection.on('open', function () {
+    function onOpen() {
         clearTimeout(timeoutId);
         conduitNetwork.log('Connected to discovery server');
 
@@ -1088,9 +1088,9 @@ function connect_to_discovery_server(conduit, group_netid) {
             }
             conduitNetwork.log('Conduit status changed to online. Connected to', peer_list.length, 'peers');
         });
-    });
+    }
 
-    conduit.$discovery_error_callback = function (err) {
+    function onError(err) {
         // By the time that this error arrived, the connection attempt was no longer pending
         if (! isCurrentAttempt()) {
             console.log('Ignored discovery server error after the conduit closed or the attempt was replaced');
@@ -1121,12 +1121,9 @@ function connect_to_discovery_server(conduit, group_netid) {
             // Try to launch a discovery server, and then retry connection
             volunteer(reconnect);
         }
-    };
+    }
 
-    // Register the error handler with PeerJS
-    dataconnection.on('error', conduit.$discovery_error_callback);
-
-    dataconnection.on('close', function () {
+    function onClose() {
         if (! isCurrentAttempt()) {
             console.log('Ignored discovery server connection close since the conduit closed or the attempt was replaced')
             return;
@@ -1137,7 +1134,14 @@ function connect_to_discovery_server(conduit, group_netid) {
 
         // Try to reconnect to the discovery server, without a join packet
         connect_to_discovery_server(conduit, group_netid);
-    });
+    }
+
+    // Register the handlers with PeerJS. The node's peer routes a 'peer-unavailable'
+    // error for the discovery server to $discovery_error_callback.
+    conduit.$discovery_error_callback = onError;
+    dataconnection.on('open', onOpen);
+    dataconnection.on('error', onError);
+    dataconnection.on('close', onClose);
 }
 
 

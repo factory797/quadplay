@@ -810,7 +810,7 @@ function computeCredits(gameSource) {
 
 function loadFont(name, json, jsonURL) {
     if (json.format !== '20211015') {
-        throw new Error('Font ' + jsonURL + ' in obsolete format. Use tools/font-update.py to upgrade');
+        throw new Error('Font ' + jsonURL + ' in obsolete format');
     }
     const pngURL = makeURLAbsolute(jsonURL, json.url);
 

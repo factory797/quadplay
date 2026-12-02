@@ -5019,6 +5019,43 @@ The functions in the conduit API are:
   for a significant amount of time then individual conduits may be forcibly closed. If offline
   for a short period, the conduits will queue work waiting to come back online.
 
+`get_conduit_diagnostic_code(conduit default nil)`
+: Get a string that packs the connection state and history of this node and of `conduit`.
+  Show it on screen when a conduit does not come `"online"` and ask the player to report it.
+  The string is about 25 letters and digits in groups of five, such as `"RJMQq vq85M 2bcqt PM3FH rww7X"`.
+  It contains the public IP address of the node. Calling this does not start the network connection.
+
+`decode_conduit_diagnostic_code(code)`
+: Unpack a string from `get_conduit_diagnostic_code()` into a table, for a developer to
+  read with `debug_print()`. Ignores spaces in `code`. Returns `nil` if `code` was mistyped or came from
+  an incompatible version of quadplay✜. A `_seconds` property at its maximum
+  means that the event did not happen. The properties of the table are:
+
+  Property             | Value
+  ---------------------|------------------------------------------------------------------------
+  `network_status`     | `get_conduit_online_status()`, or `"uninitialized"` before the network connection started
+  `conduit_status`     | `conduit.status`, or `"none"` for a `nil` conduit
+  `peer_error`         | Type of the most recent PeerJS error on this node since the page loaded, or `"none"`
+  `discovery_error`    | Type of the most recent error that ended an attempt to connect to the group's discovery server, or `"none"`
+  `discovery_attempts` | Number of attempts to connect to the group's discovery server (maximum 15)
+  `discovery_timeouts` | Number of those attempts that were not open after four seconds (maximum 7)
+  `takeover_attempts`  | Number of times this node volunteered as the group's discovery server (maximum 7)
+  `takeover_result`    | `"created"` if this node became the discovery server, `"unavailable-id"` if another node already was, another PeerJS error type, or `"none"`
+  `discovery_server`   | `true` if this node is the group's discovery server
+  `ice_state`          | WebRTC ICE connection state of the most recent discovery attempt, or `"none"`
+  `ice_host`, `ice_srflx`, `ice_relay` | `true` if this node gathered a WebRTC ICE candidate of that type
+  `public_address`     | Public IPv4 address of this node, or `""` if it gathered no `srflx` candidate
+  `signalling_seconds` | Time from starting the network connection to `network_status` `"online"` (maximum 15)
+  `online_seconds`     | Time from `make_conduit()` to `conduit_status` `"online"` (maximum 63)
+  `elapsed_seconds`    | Time from `make_conduit()` to `get_conduit_diagnostic_code()` (maximum 63)
+  `peer_count`         | Number of other nodes that the conduit knows (maximum 63)
+  `open_peer_count`    | Number of those nodes with an open connection (maximum 63)
+  `browser`            | `"Chrome"`, `"Firefox"`, `"Safari"`, `"Edge"`, or `"Browser"`
+  `mobile`             | `true` on a phone or tablet
+  `quadplay_version`   | Version of quadplay✜ on the node
+  `game_version`       | First 12 characters of the game's version
+  `layout`             | Version of the code format
+
 `conduit_send(conduit, message)`
 : Send this message, which can be any serializable message. If `conduit` is a group conduit,
   every node in the group will receive the message.

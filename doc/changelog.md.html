@@ -14,6 +14,9 @@ of [<quadplay/>](manual.md.html).
 - Fixed minor corner-case and illegal parameter bugs throughout the system
 - Renamed quadplay.html `IDE` parameter to `dev` and converted to bit-fields for more options
 - Added screen wake lock while a game plays
+- Added `get_conduit_diagnostic_code()` and `decode_conduit_diagnostic_code()`
+- Fixed conduits staying `"offline"` after a failed first connection, and resetting when the network dropped during group discovery
+- A slow connection to a group's discovery server now continues instead of restarting every four seconds
 
 ## 2026 October 25
 

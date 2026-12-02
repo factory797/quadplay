@@ -3454,6 +3454,8 @@ function reloadRuntime(oncomplete) {
             set_node_netid: conduitNetwork.set_node_netid,
             get_node_netid: conduitNetwork.get_node_netid,
             get_conduit_online_status: conduitNetwork.get_conduit_online_status,
+            get_conduit_diagnostic_code: conduitNetwork.get_conduit_diagnostic_code,
+            decode_conduit_diagnostic_code: conduitNetwork.decode_conduit_diagnostic_code,
             reset_conduits: conduitNetwork.reset_conduits,
             conduit_listen: conduitNetwork.conduit_listen,
 

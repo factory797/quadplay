@@ -68,6 +68,12 @@ def engine_quadpath(args: argparse.Namespace) -> str:
 
 
 
+def export_command(args: argparse.Namespace) -> None:
+   export(args)
+
+
+
+
 def add_engine_arguments(parser: argparse.ArgumentParser) -> None:
    pass
 
@@ -402,4 +408,4 @@ if __name__== '__main__':
       print('ERROR: Only one of -o and -z can be specified')
       sys.exit(-2)
 
-   export(args)
+   export_command(args)

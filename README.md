@@ -1,4 +1,4 @@
-[quadplay✜ website](https://morgan3d.github.io/quadplay)
+[quadplay✜ website](https://factory797.github.io/quadplay)
 
 **quadplay✜** is a fantasy console for creating and playing retro-style video games on any device.
 

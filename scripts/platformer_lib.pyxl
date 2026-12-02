@@ -288,12 +288,12 @@ def player_update(player, map, layer, particle_array)
             player.since_ground = 0
             player.jumps_taken = 0
             if player.vel.y > 60% terminal_velocity:
-                // Landed from a long jump: spawn particles
+                // Hit the ground from a long jump: spawn particles
                 play_sound({sound: player.land_sound, pan: player.pos, volume: 200%})
                 for -½ ≤ j ≤ ½:
                     particles_spawn(particle_array, player.pos + xy(80% radius.x * sign(j), radius.y), xy(-0.5, -0.4), #333, player.z + 1, 10)
             else if player.vel.y > 8% terminal_velocity:
-                // Landed from a short jump
+                // Hit the ground from a short jump
                 play_sound({sound: player.land_sound, pan: player.pos})
         else if player.since_jump_button == 0:
             // Hit ceiling, replace the jump sound with a hit sound

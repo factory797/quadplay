@@ -29,10 +29,7 @@
     },
     "start_mode": "Title",
     "docs": [
-        {
-            "name": "Design Doc",
-            "url": "design.md"
-        }
+        "design.md"
     ],
     "assets": {
         "FONT": "quad://fonts/suchet-9.font.json",

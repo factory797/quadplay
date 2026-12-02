@@ -210,7 +210,7 @@ def generate_new_rows_for_turn_state(
     // This does not actually modify the turn_state.  The caller is 
     // responsible for doing that.
     //
-    // TODO: do this generation progressively via hashes rather than randomly
+    // TODO: do this generation progressively via hashes
     let new_rows = []
 
     if template_type != "glue":

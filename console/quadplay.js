@@ -43,7 +43,7 @@ const page = (function () {
         
         // Same origin
         return window.top;
-    } catch (err) {
+    } catch {
         
         // Cross origin
         return window;
@@ -326,130 +326,59 @@ function setGamepadOrderMap(map) {
 }
 
 
+/* Theme color and emulator background of each IDE color scheme */
+const COLOR_SCHEME_TABLE = Object.freeze({
+    pink:        {themeColor: '#e61b9d', emulatorColor: '#ff4488'},
+    black:       {themeColor: '#0af',    emulatorColor: '#090909'},
+    white:       {themeColor: '#0af',    emulatorColor: '#D2C4D2'},
+    orange:      {themeColor: '#ff7030', emulatorColor: '#f04C12'},
+    gold:        {themeColor: '#dca112', emulatorColor: '#b68216'},
+    green:       {themeColor: '#47b52e', emulatorColor: '#139613'},
+    blue:        {themeColor: '#0af',    emulatorColor: '#1074b6'},
+    dots:        {themeColor: '#e61b9d', emulatorColor: "url('wraps/dots.png') 50% 50% / cover"},
+    stripes:     {themeColor: '#da0200', emulatorColor: "url('wraps/stripes.png') 50% 50% / cover"},
+    wood:        {themeColor: '#cb7f49', emulatorColor: "url('wraps/oak.jpg') 50% 50% / cover"},
+    walnut_burl: {themeColor: '#cb7f49', emulatorColor: "url('wraps/walnut_burl.jpg') 50% 50% / cover"},
+    carbon:      {themeColor: '#0af',    emulatorColor: "url('wraps/carbon.png') 50% 50% / cover"}
+});
+
+
+/* The '#rrggbb' form of `c` lerped toward `target` by `t`. QRuntime is not loaded
+   when setColorScheme is first called, so this cannot use its color functions. */
+function themeGradientHex(c, target, t) {
+    function hex(v) {
+        v = Math.min(Math.max(Math.floor(v * 256), 0), 255) | 0;
+        return (v < 16 ? '0' : '') + v.toString(16);
+    }
+    return '#' + hex(c.r * (1 - t) + target * t) + hex(c.g * (1 - t) + target * t) + hex(c.b * (1 - t) + target * t);
+}
+
+
 let colorScheme = 'dots';
 function setColorScheme(scheme) {
-    // Needed because QRuntime is not loaded yet when this is first called
-    function lerp(x, y, t) {
-        return {
-            r: x.r * (1 - t) + y.r * t,
-            g: x.g * (1 - t) + y.g * t,
-            b: x.b * (1 - t) + y.b * t};
-    }
-
-    function unparse_hex_color(c) {
-        function hex(v) {
-            v = Math.min(Math.max(Math.floor(v * 256), 0), 255) | 0;
-            return (v < 16 ? '0' : '') + v.toString(16);
-        }
-        
-        return '#' + hex(c.r) + hex(c.g) + hex(c.b) + (c.a !== undefined ? hex(c.a) : '');
-    }
-
-
     colorScheme = scheme;
     document.getElementById(scheme + 'ColorScheme').checked = 1;
-    // Find the nano style sheet
-    let stylesheet;
-    for (let s of document.styleSheets) {
-        if (s.href && s.href.indexOf('quadplay.css') !== -1) {
-            stylesheet = s;
-            break;
-        }
-    }
-    if (! stylesheet) { return; }
 
-    // Default to dots scheme
-    let themeColor = '#e61b9d';
-    let emulatorColor = "url('wrap-dots.png') 50% 50% / cover";
+    // An unrecognized stored scheme uses dots
+    const {themeColor, emulatorColor} = COLOR_SCHEME_TABLE[scheme] || COLOR_SCHEME_TABLE.dots;
 
-    switch (scheme) {
-    case 'pink':
-        themeColor = '#e61b9d';
-        emulatorColor = '#ff4488';
-        break;
+    // Set the theme color and gradient CSS variables
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--theme-color', themeColor);
+    const themeRGB = parseHexColor(themeColor.slice(1));
+    rootStyle.setProperty('--theme-gradient-0', themeGradientHex(themeRGB, 0.7, 0.0));
+    rootStyle.setProperty('--theme-gradient-1', themeGradientHex(themeRGB, 0.7, 0.25));
+    rootStyle.setProperty('--theme-gradient-2', themeGradientHex(themeRGB, 1.0, 0.75));
 
-    case 'black':
-        themeColor = '#0af';
-        emulatorColor = '#090909';
-        break;
-        
-    case 'white':
-        themeColor = '#0af';
-        emulatorColor = '#D2C4D2';
-        break;
-
-    case 'orange':
-        themeColor = '#ff7030';
-        emulatorColor = '#f04C12';
-        break;
-        
-    case 'gold':
-        themeColor = '#dca112';
-        emulatorColor = '#b68216';
-        break;
-        
-    case 'green':
-        themeColor = '#47b52e';
-        emulatorColor = '#139613';
-        break;
-        
-    case 'blue':
-        themeColor = '#0af';
-        emulatorColor = '#1074b6';
-        break;
-
-    case 'dots':
-        themeColor = '#e61b9d';
-        emulatorColor = "url('wraps/dots.png') 50% 50% / cover";
-        break;
-        
-    case 'stripes':
-        themeColor = '#da0200';
-        emulatorColor = "url('wraps/stripes.png') 50% 50% / cover";
-        break;
-
-    case 'wood':
-        themeColor = '#cb7f49';
-        emulatorColor = "url('wraps/oak.jpg') 50% 50% / cover";
-        break;
-
-    case 'walnut_burl':
-        themeColor = '#cb7f49';
-        emulatorColor = "url('wraps/walnut_burl.jpg') 50% 50% / cover";
-        break;
-
-    case 'carbon':
-        themeColor = '#0af';
-        emulatorColor = "url('wraps/carbon.png') 50% 50% / cover";
-        break;
-    }
-    
-    // Set the theme color CSS variable
-    document.documentElement.style.setProperty('--theme-color', themeColor);
-    
-    // Parse theme color into RGB components
-    themeColor = parseHexColor(themeColor.slice(1));
-    
-    // Compute gradient colors using lerp
-    const gradientColor0 = lerp(themeColor, {r: 0.7, g: 0.7, b: 0.7}, 0.0);
-    const gradientColor1 = lerp(themeColor, {r: 0.7, g: 0.7, b: 0.7}, 0.25);
-    const gradientColor2 = lerp(themeColor, {r: 1.0, g: 1.0, b: 1.0}, 0.75);
-
-    // Convert to hex and set CSS variables
-    document.documentElement.style.setProperty('--theme-gradient-0', unparse_hex_color(gradientColor0));
-    document.documentElement.style.setProperty('--theme-gradient-1', unparse_hex_color(gradientColor1));
-    document.documentElement.style.setProperty('--theme-gradient-2', unparse_hex_color(gradientColor2));
-    
-    // Find the relevant rules and remove them
-    for (let i = 0; i < stylesheet.cssRules.length; ++i) {
+    // Replace the link and emulator background rules of the quadplay style sheet
+    const stylesheet = Array.from(document.styleSheets).find(function (s) { return s.href && s.href.indexOf('quadplay.css') !== -1; });
+    for (let i = stylesheet.cssRules.length - 1; i >= 0; --i) {
         const rule = stylesheet.cssRules[i];
         if ((rule.selectorText === 'a, #header a, .menu a') ||
             (rule.selectorText === '.emulator .emulatorBackground' && rule.style.background !== '')) {
             stylesheet.deleteRule(i);
-            --i;
         }
     }
-    // Replacement rules
     stylesheet.insertRule(`a, #header a, .menu a { color: ${themeColor} !important; text-decoration: none; }`, 0);
     stylesheet.insertRule(`.emulator .emulatorBackground { background: ${emulatorColor}; ! important}`, 0);
     quadplayStorage.setItem('colorScheme', colorScheme);
@@ -541,7 +470,7 @@ function onAppWelcomeTouch(hasTouchScreen) {
     }
 
     let url = getQueryString('game');
-    let other_host_code = getQueryString('host');
+    const other_host_code = getQueryString('host');
     
     const showPause = (url || other_host_code) && ! useIDE && gameSource.extendedJSON.show_start_animation !== false;
     
@@ -573,7 +502,7 @@ function onAppWelcomeTouch(hasTouchScreen) {
 
         // Function to hide message and continue
         const hideMessage = function() {
-            if (skipHandled) return;
+            if (skipHandled) {return;}
             skipHandled = true;
             
             // Clean up event listeners
@@ -592,16 +521,16 @@ function onAppWelcomeTouch(hasTouchScreen) {
 
         // Handle keyboard input
         const keyHandler = function(event) {
-            if (Date.now() - startTime < 200) return;
+            if (Date.now() - startTime < 200) {return;}
             hideMessage();
             event.stopPropagation();
         };
 
         // Handle mouse/touch input
         const pointerHandler = function(event) {
-            if (Date.now() - startTime < 200) return;
+            if (Date.now() - startTime < 200) {return;}
             // Only handle primary button clicks and touches
-            if (event.type === 'mousedown' && event.button !== 0) return;
+            if (event.type === 'mousedown' && event.button !== 0) {return;}
             hideMessage();
             event.stopPropagation();
         };
@@ -633,8 +562,8 @@ function unlockAudio() {
     // https://paulbakaus.com/tutorials/html5/web-audio-on-ios/
     
     // create empty buffer
-    var buffer = audioContext.createBuffer(1, 1, 22050);
-    var source = audioContext.createBufferSource();
+    const buffer = audioContext.createBuffer(1, 1, 22050);
+    const source = audioContext.createBufferSource();
     source.buffer = buffer;
     
     // connect to output (your speakers)
@@ -820,9 +749,7 @@ function setUIMode(d, noFullscreen) {
 
     if (uiMode === 'Windowed' && document.fullscreenElement) {
         // Undo fullscreen
-        try {
-            document.exitFullscreen();
-        } catch { }
+        document.exitFullscreen();
     }
 
     // Need to wait for layout to update before the onResize handler
@@ -965,12 +892,12 @@ function onResize() {
     // Portrait orientation: prefer gameboy layout
     const gbMode = window.matchMedia('(orientation: portrait)').matches;
 
-    let windowWidth = window.innerWidth, windowHeight = window.innerHeight;
+    const windowHeight = window.innerHeight;
 
     // The size of the quadplay screen (HTML element id = 'screenBorder') is 
     // set to scale * SCREEN_SIZE. The size in pixels is thus controlled
     // by the scale, not by explicitly setting dimensions. 
-    let scale = 1;
+    const scale = 1;
 
     const editorPane = document.getElementById('editorPane');
     if (uiMode !== 'Test') {
@@ -1106,7 +1033,6 @@ function onResize() {
         const codeEditorDivider = document.getElementById('codeEditorDivider');
         const codePlusFrame = document.getElementById('codePlusFrame');
         if (codeEditorDivider && codePlusFrame) {
-            const codePlusFrameRect = codePlusFrame.getBoundingClientRect();
             const realBodyRect = realBody.getBoundingClientRect();
             const dividerRect = codeEditorDivider.getBoundingClientRect();
             
@@ -1115,7 +1041,7 @@ function onResize() {
             
             if (dividerTopInRealBody > maxDividerTop) {
                 // Calculate how much to reduce the top height to bring divider above status bar
-                const currentTopHeight = parseInt(codePlusFrame.style.gridTemplateRows?.split('px')[0] || '0');
+                const currentTopHeight = parseInt(codePlusFrame.style.gridTemplateRows.split('px')[0] || '0');
                 const reduction = dividerTopInRealBody - maxDividerTop;
                 const newTopHeight = Math.max(0, currentTopHeight - reduction);
                 codePlusFrame.style.gridTemplateRows = `${newTopHeight}px auto auto 1fr`;
@@ -1156,7 +1082,7 @@ function setScreenBorderScale(screenBorder, scale) {
 function onMenuButton(event) {
     const button = document.getElementById(event.target.id);
     const menu = document.getElementById(event.target.id.replace(/Button$/, ''));
-    let prevVisibility = menu.style.visibility;
+    const prevVisibility = menu.style.visibility;
 
     closeDropdowns();
 
@@ -1193,7 +1119,7 @@ const overlayCTX = overlayScreen.getContext('2d', ctxOptions);
 ctx.msImageSmoothingEnabled = ctx.webkitImageSmoothingEnabled = ctx.imageSmoothingEnabled = false;
 
 function download(url, name) {
-    var a = document.createElement('a');
+    const a = document.createElement('a');
     a.href = url;
     a.download = name;
     document.body.appendChild(a);
@@ -1478,7 +1404,9 @@ function onPlayButton(slow, skipStartAnimation, args, callback) {
     if (emulatorMode === 'stop') {
         if (useIDE) {
             // Erase the table
-            debugWatchTable = {};
+            for (const key of Object.keys(debugWatchTable)) {
+                delete debugWatchTable[key];
+            }
             updateDebugWatchDisplay();
         }
 
@@ -2035,7 +1963,7 @@ function restartProgram(numStartAnimationFrames) {
         } catch (e) {
             // Compile-time error
             onStopButton();
-            setErrorStatus(e);
+            setErrorStatus(e.message);
         }
 
         // Create the main loop function in the QRuntime environment so
@@ -2079,7 +2007,7 @@ function onError(e) {
         for (let i = 0; i < e.stack.length; ++i) {
             const entry = e.stack[i];
 
-            let fcn = entry.fcn;
+            const fcn = entry.fcn;
             
             if (entry.url) {
                 $outputAppend(`<span style="color:#f55">  called from ${fcn} at <a style="font-family:Arial; cursor: pointer" onclick="editorGotoFileLine('${entry.url}', ${entry.lineNumber})">${shortURL(entry.url)}:${entry.lineNumber}</a><span>\n`);
@@ -2232,7 +2160,7 @@ function handleDropdownClose(event) {
 
     // Don't close dropdowns if clicking on the console menu button or within a dropdown menu
     const target = event.target;
-    const isConsoleMenuButton = target.id === 'consoleMenuButton' || target.parentElement?.id === 'consoleMenuButton';
+    const isConsoleMenuButton = target.id === 'consoleMenuButton' || (target.parentElement && target.parentElement.id === 'consoleMenuButton');
     const isWithinDropdown = target.closest('.dropdown');
     
     if (!isConsoleMenuButton && !isWithinDropdown) {
@@ -2374,14 +2302,12 @@ function releasePointerLock() {
     afterglowScreen.style.cursor = 'crosshair';
 }
 
-function inModal() { return false; }
 
 function onDocumentKeyUp(event) {
     if (((event.which || event.keyCode) === 82) && (event.ctrlKey || event.metaKey)) { // Ctrl+R
         // Intercept from browser to prevent page reload
         event.stopPropagation();
         event.preventDefault();
-        return false;
     }
 }
 
@@ -2396,9 +2322,18 @@ function onDocumentKeyDown(event) {
     resumeAudioOnUserInteraction();
     wake();
 
-    switch (event.which || event.keyCode) {
+    const key = event.which || event.keyCode;
+    if (event.ctrlKey || event.metaKey) {
+        onControlShortcutKeyDown(event, key);
+    }
+    onFunctionKeyDown(event, key);
+}
+
+
+/* Ctrl or Cmd shortcuts. Several intercept the browser's own shortcut for the same key. */
+function onControlShortcutKeyDown(event, key) {
+    switch (key) {
     case 187: // ^= ("^+") = zoom in
-        if (! (event.ctrlKey || event.metaKey)) { break; }
         if (useIDE) {
             event.preventDefault();
             onIncreaseFontSizeButton();
@@ -2406,49 +2341,79 @@ function onDocumentKeyDown(event) {
         break;
         
     case 189: // ^- = zoom out
-        if (! (event.ctrlKey || event.metaKey)) { break; }
         if (useIDE) {
             event.preventDefault();
             onDecreaseFontSizeButton();
         }
         break;
+
+    case 82: // Ctrl+R = restart
+        if (useIDE) {
+            event.preventDefault();
+            event.stopPropagation();
+            onRestartButton();
+        }
+        break;
+
+    case 83: // Ctrl+S; "save" is never needed
+        event.preventDefault();
+        event.stopPropagation();
+        break;
+
+    case 219: // [
+    case 221: // ]
+    case 72: // H
+        if (useIDE) {
+            // Browser navigation keys...disable when in the IDE!
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        break;
         
+    case 71: // Ctrl+G = go to line
+        if (useIDE) {
+            event.preventDefault();
+            event.stopPropagation();
+            onCodeEditorGoToLineButton();
+        }
+        break;
+        
+    case 70: // Ctrl+Shift+F = find in files
+        if (useIDE && event.shiftKey) {
+            event.preventDefault();
+            event.stopPropagation();
+            showFindInFilesDialog();
+        }
+        break;
+        
+    case 80: // Ctrl+P = pause. Don't print or handle a P in game!
+        event.preventDefault();
+        event.stopPropagation();
+        if (useIDE) { onPauseButton(); }
+        break;
+    }
+}
+
+
+/* Function keys, Break, and Esc, with or without modifiers */
+function onFunctionKeyDown(event, key) {
+    switch (key) {
     case 121: // F10 = single step
         event.preventDefault();
-        if (! inModal() && useIDE) {
-            onStepButton();
-        }
+        if (useIDE) { onStepButton(); }
         break;
 
     case screenshotKey: // F6
-        if (event.shiftKey) {
-            if (editableProject) {
-                takeLabelImage();
-            } else {
-                $systemPrint('Cannot create a label image because this project is not editable.');
-            }
-        } else {
-            downloadScreenshot();
-        }
+        onScreenshotKeyDown(event);
         break;
 
     case gifCaptureKey: // F8
-        if (event.shiftKey) {
-            if (! previewRecording) {
-                if (editableProject) {
-                    startPreviewRecording();
-                } else {
-                    $systemPrint('Cannot create a preview sequence because this project is not editable.');
-                }
-            }
-        } else {
-            toggleGIFRecording();
-        }
-        break;        
+        onGIFCaptureKeyDown(event);
+        break;
         
-    case 116: // F5
+    case 116: // F5 = play, Shift+F5 = stop, Ctrl+Shift+F5 = restart
         event.preventDefault();
-        if (! inModal() && useIDE) {
+        if (useIDE) {
             if ((event.ctrlKey || event.metaKey) && event.shiftKey) {
                 onRestartButton();
             } else if (event.shiftKey) {
@@ -2459,77 +2424,46 @@ function onDocumentKeyDown(event) {
         }
         break;
 
-    case 82: // R
-        if (useIDE && (event.ctrlKey || event.metaKey)) { // Ctrl+R
-            // Intercept from browser
-            event.preventDefault();
-            event.stopPropagation();
-            if (! inModal()) { onRestartButton(); }
-        }
-        break;
-
-    case 83: // S
-        if (event.ctrlKey || event.metaKey) { // Ctrl+S; "save" is never needed
-            // Intercept from browser
-            event.preventDefault();
-            event.stopPropagation();
-        }
-        break;
-
-    case 219: // [
-    case 221: // ]
-    case 72: // H
-        if (useIDE && (event.ctrlKey || event.metaKey)) {
-            // Browser navigation keys...disable when in the IDE!
-            event.preventDefault();
-            event.stopPropagation();
-        }
-        break;
-        
-    case 71: // Ctrl+G = go to line
-        if (useIDE && (event.ctrlKey || event.metaKey)) {
-            event.preventDefault();
-            event.stopPropagation();
-            onCodeEditorGoToLineButton();
-        }
-        break;
-        
-    case 70: // F
-        if (useIDE && (event.ctrlKey || event.metaKey)) {
-            if (event.shiftKey) {
-                // Ctrl+Shift+F = find in files
-                event.preventDefault();
-                event.stopPropagation();
-                showFindInFilesDialog();
-            }
-        }
-        break;
-        
-    case 80: // Ctrl+P = pause
-        if (! event.ctrlKey && ! event.metaKey) { 
-            return;
-        }
-        // Don't print or handle a P in game!
-        // Intercept from browser
-        event.preventDefault();
-        event.stopPropagation();
-        
-    case 19: // [Ctrl+] Break
+    case 19: // Break
         if (useIDE) { onPauseButton(); }
         break;
 
     case 27: // Esc
-        if (useIDE) {
-            if (customContextMenu.style.visibility === 'visible') {
-                customContextMenu.style.visibility = 'hidden';
-                event.stopPropagation();
-                event.preventDefault();
-            }
-        } else {
+        if (! useIDE) {
             event.preventDefault();
             event.stopImmediatePropagation();
+        } else if (customContextMenu.style.visibility === 'visible') {
+            customContextMenu.style.visibility = 'hidden';
+            event.stopPropagation();
+            event.preventDefault();
         }
         break;
+    }
+}
+
+
+/* F6 downloads a screenshot. Shift+F6 makes the label image of an editable project. */
+function onScreenshotKeyDown(event) {
+    if (! event.shiftKey) {
+        downloadScreenshot();
+    } else if (editableProject) {
+        takeLabelImage();
+    } else {
+        $systemPrint('Cannot create a label image because this project is not editable.');
+    }
+}
+
+
+/* F8 toggles GIF recording. Shift+F8 starts the preview recording of an editable project. */
+function onGIFCaptureKeyDown(event) {
+    if (! event.shiftKey) {
+        toggleGIFRecording();
+    } else if (previewRecording) {
+        // A preview recording is already in progress
+    } else if (editableProject) {
+        startPreviewRecording();
+    } else {
+        $systemPrint('Cannot create a preview sequence because this project is not editable.');
     }
 }
 
@@ -2626,7 +2560,7 @@ function saveIDEState() {
         }
     }
 
-    for (let name in options) {
+    for (const name in options) {
         quadplayStorage.setItem(name, options[name]);
     }
 }
@@ -2636,7 +2570,7 @@ function showGamepads() {
     let s = 'Gamepads = [\n';
     const gamepads = navigator.getGamepads ? navigator.getGamepads() : (navigator.webkitGetGamepads ? navigator.webkitGetGamepads : []);
     for (let i = 0; i < gamepads.length; ++i) {
-        let pad = gamepads[i];
+        const pad = gamepads[i];
         if (pad && pad.connected) {
             s += '  "' + pad.id + '",\n';
         }
@@ -2707,7 +2641,7 @@ if (jsCode) {
 
 /* This image is only used for compositing and GIF recording. In the normal
    fast path, we draw directly to the screen Canvas and do not use this one. */
-let updateImage = document.createElement('canvas');
+const updateImage = document.createElement('canvas');
 
 /* ImageData from context.createImageData. updateImageData.data is a Uint8Clamped RGBA buffer */
 let updateImageData;
@@ -2715,7 +2649,7 @@ let updateImageData;
 /* Uint32 view of updateImageData buffer */
 let updateImageData32;
 
-let error = document.getElementById('error');
+const error = document.getElementById('error');
 
 /* If preserveImage is true, avoid flicker by saving the old framebuffer contents.
    Used when the framebuffer is resized by a game instead of on start. */
@@ -2807,7 +2741,7 @@ function pressed(ctrl) {
 /** Sets the visible enabled state of the button whose name starts with ctrl to e */
 function setControlEnable(ctrl, e) {
     const b = document.getElementById(ctrl + 'Button');
-    if (b) { b.disabled = ! e; }
+    b.disabled = ! e;
 
     const container = document.getElementById(ctrl + 'ButtonContainer');
     if (e) {
@@ -2816,17 +2750,6 @@ function setControlEnable(ctrl, e) {
         container.classList.add('disabled');
     }
 }
-
-/** Called by the ui mode frame toggle buttons */
-function onToggle(button) {
-    const win = document.getElementById(button.id.replace('Button', 'Window'));
-    if (win) {
-        if (button.checked) { win.classList.remove('hidden'); }
-        else                { win.classList.add('hidden'); }
-    }
-}
-
-
 
 /** Called by the ui mode frame radio buttons */
 function onRadio(id) {
@@ -3032,7 +2955,7 @@ function hideOpenGameDialog() {
 
 setControlEnable('pause', false);
 let coroutine = null;
-let emwaFrameTime = 0;
+const emwaFrameTime = 0;
 
 /* Load the quadplay "OS" */
 function goToLauncher() {
@@ -3220,7 +3143,7 @@ function mainLoopStep() {
             if (useIDE) {
                 // Ignore the quit setting and always stop when in the IDE
                 onStopButton();
-            } else switch (quitAction) {
+            } else {switch (quitAction) {
                 case 'none': {
                     console.log('Ignoring quit_game() received when quit=none');
                     return;
@@ -3230,23 +3153,23 @@ function mainLoopStep() {
                     // JavaScript can't close a tab unless JavaScript opened it
                     // to begin with, so this is the best that we can do outside
                     // of a standalone binary.
-                    try { page.close(); } catch (ignore) {}
-                    try { window.close(); } catch (ignore) {}
-                    try { document.exitFullscreen(); } catch (ignore) {}
+                    page.close();
+                    window.close();
+                    if (document.fullscreenElement) { document.exitFullscreen(); }
                     window.location = 'about:blank';
                     return;
                 }
                 
                 case 'reload': {
                     inPageReload = true;
-                    try { document.exitFullscreen(); } catch (ignore) {}
-                    location = location;
+                    if (document.fullscreenElement) { document.exitFullscreen(); }
+                    location.reload();
                     return;
                 }
                 
                 default:// 'launcher', 'ide'
                     goToLauncher();
-            }
+            }}
         } else if (e.launch_game !== undefined) {
             console.log('Loading because launch_game() was called.');
             loadGameAndConfigureUI(e.launch_game, function () {
@@ -3312,6 +3235,146 @@ function getRuntimeGameURL() {
 let refreshPending = false;
 let updateKeyboardPending = false;
 
+// Property descriptor factories for the accessors of touch and gamepads
+const inputGetter = {
+    typo: (owner, name, fix) => ({get: function () { throw new Error('No ' + owner + '.' + name + ' property exists. Use ' + owner + '.' + fix); }}),
+    scaled: (field, scale) => ({enumerable: true, get: function () { return this[field] * QRuntime[scale]; }}),
+    raw: field => ({enumerable: true, get: function () { return this[field]; }}),
+    pair: (x, y) => ({enumerable: true, get: function () { return {x: this[x], y: this[y]}; }}),
+    part: (vector, axis) => ({enumerable: true, get: function () { return this[vector][axis]; }}),
+    wrapped: field => ({
+        enumerable: true,
+        get: function () {
+            const a = (this[field] * QRuntime.$scaleY + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+            return (Math.abs(a + Math.PI) < 1e-10) ? Math.PI : a;
+        }
+    })
+};
+
+const padGetters = {
+    x: inputGetter.scaled('$x', '$scaleX'), dx: inputGetter.scaled('$dx', '$scaleX'), xx: inputGetter.scaled('$xx', '$scaleX'), x_frames: inputGetter.raw('$x_frames'),
+    y: inputGetter.scaled('$y', '$scaleY'), dy: inputGetter.scaled('$dy', '$scaleY'), yy: inputGetter.scaled('$yy', '$scaleY'), y_frames: inputGetter.raw('$y_frames'),
+    xy: inputGetter.pair('x', 'y'), dxy: inputGetter.pair('dx', 'dy'),
+    angle: inputGetter.wrapped('$angle'), dangle: inputGetter.wrapped('$dangle'), status: inputGetter.raw('$status')
+};
+
+const gamepadTypoGetters = Object.fromEntries([...'abcdefq'].flatMap(
+    b => [[b + '_pressed', inputGetter.typo('gamepad', b + '_pressed', 'pressed_' + b)],
+          [b + '_released', inputGetter.typo('gamepad', b + '_released', 'released_' + b)]]));
+
+const touchGetters = {
+    // Intentional error property to avoid typos
+    a_pressed: inputGetter.typo('touch', 'a_pressed', 'pressed_a'),
+    a_released: inputGetter.typo('touch', 'a_released', 'released_a'),
+    xy: {
+        enumerable: true,
+        get: function () {
+            return QRuntime.transform_ss_to_ws(this.screen_xy);
+        }
+    },
+    dxy: {
+        enumerable: true,
+        get: function () {
+            // Transform both ends of the vector and then subtract
+            const delta  = QRuntime.transform_ss_to_ws(this.screen_dxy);
+            const origin = QRuntime.transform_ss_to_ws({x: 0, y: 0});
+
+            return {
+                x: delta.x - origin.x,
+                y: delta.y - origin.y
+            };
+        }
+    },
+    x: inputGetter.part('xy', 'x'),
+    y: inputGetter.part('xy', 'y'),
+    dx: inputGetter.part('dxy', 'x'),
+    dy: inputGetter.part('dxy', 'y'),
+    screen_xy: inputGetter.pair('screen_x', 'screen_y'),
+    screen_dxy: inputGetter.pair('screen_dx', 'screen_dy'),
+    hover: {
+        enumerable: true,
+        get: function () {
+            if (mouse.movement_x || (mouse.screen_x !== mouse.screen_x_prev) ||
+                mouse.movement_y || (mouse.screen_y !== mouse.screen_y_prev)) {
+                const ss = {x: mouse.screen_x, y: mouse.screen_y};
+                return QRuntime.transform_ss_to_ws(ss);
+            } else {
+                return undefined;
+            }
+        }
+    }
+};
+
+
+function $bind_gamepad_getters(pad) {
+    Object.defineProperties(pad, padGetters);
+}
+
+
+function makeTouch() {
+    return Object.seal(Object.defineProperties({
+        screen_x: 0,
+        screen_y: 0,
+        screen_dx: 0,
+        screen_dy: 0,
+        a: 0,
+        pressed_a: 0,
+        released_a: 0
+    }, touchGetters));
+}
+
+
+function makeGamepad(p) {
+    // These will be overridden immediately on the first call to updateInput()
+    // if the id of the underlying device has changed.
+    const controlBindings = JSON.parse(quadplayStorage.getItem('pad0' + p) || 'null') ||
+          {id: isMobile ? 'mobile' : '', type: defaultControlType(p)};
+
+    const player_color = parseHexColor(['f5a', '0af', 'ed3', '4e4'][p]);
+    const pad = {
+        // Set on connection
+        $guest_name: '',
+
+        $status: 'absent',
+
+        // Set from network updates
+        $guest_latest_state: null,
+        
+        $x: 0, $dx: 0, $xx: 0, $x_frames: 0,
+        $y: 0, $dy: 0, $yy: 0, $y_frames: 0,
+        $angle:0, $dangle:0,
+        a:0, b:0, c:0, d:0, e:0, f:0, $p:0, q:0,
+        pressed_a:0, pressed_b:0, pressed_c:0, pressed_d:0, pressed_e: 0, pressed_f:0, $pressed_p:0, pressed_q:0,
+        released_a:0, released_b:0, released_c:0, released_d:0, released_e:0, released_f:0, $released_p:0, released_q:0,
+        index: p,
+        player_color: Object.freeze({r:player_color.r, g:player_color.g, b:player_color.b}),
+        type: controlBindings.type,
+        prompt: Object.freeze(Object.assign({'##': '' + (p + 1)}, controlSchemeTable[controlBindings.type])),
+
+        // May be the empty string
+        $id: controlBindings.id,
+        $analog: [0, 0, 0, 0, 0, 0],
+        $rumble: function (frames) { void frames; },
+        $name: `gamepad_array[${p}]`
+    };
+
+    $bind_gamepad_getters(pad);
+    Object.defineProperties(pad, gamepadTypoGetters);
+
+    Object.defineProperty(pad, 'online_name', {
+        enumerable: true,
+        get: function () {
+            if (! isHosting || this.index === 0) {
+                return myOnlineName;
+            } else {
+                return this.$guest_name;
+            }
+        }
+    });
+    return Object.seal(pad);
+}
+
+
 function reloadRuntime(oncomplete) {
     runtime_cursor = 'crosshair';
     QRuntime.document.open();
@@ -3339,372 +3402,124 @@ function reloadRuntime(oncomplete) {
 
         // Initialize the virtual GPU memory
         QRuntime.$set_texture(spritesheetArray, fontArray);
-        QRuntime.$quit_action = quitAction;
 
-        // Don't bother updating the mode graph if the IDE isn't loaded. That is, in exported
-        // more
-        QRuntime.$updateIDEModeGraph = useIDE ? $updateIDEModeGraph : function () {};
-        
-        QRuntime.$window             = window;
-        // Remove any base URL that appears to include the quadplay URL
-        QRuntime.$gameURL            = getRuntimeGameURL();
-        QRuntime.$debugPrintEnabled  = document.getElementById('debugPrintEnabled').checked && useIDE;
-        QRuntime.$assertEnabled      = document.getElementById('assertEnabled').checked && useIDE;
-        QRuntime.$todoEnabled        = document.getElementById('todoEnabled').checked && useIDE;
-        QRuntime.$debugWatchEnabled  = document.getElementById('debugWatchEnabled').checked && useIDE;
-        QRuntime.$showEntityBoundsEnabled = document.getElementById('showEntityBoundsEnabled').checked && useIDE;
-        QRuntime.$showPhysicsEnabled = document.getElementById('showPhysicsEnabled').checked && useIDE;
-        QRuntime.$onScreenHUDEnabled = useProfilerHUD || (document.getElementById('onScreenHUDEnabled').checked && useIDE);
-        QRuntime.$debug_watch        = useIDE ? debug_watch : function () {};
-        QRuntime.$debug_print        = useIDE ? debug_print : function () {};
-        QRuntime.assert              = assert;
-        QRuntime.$parse              = $parse;
-        QRuntime.$submitFrame        = submitFrame;
-        QRuntime.$requestInput       = requestInput;
-        QRuntime.$updateInput        = updateInput;
-        QRuntime.$resetTouchInput    = resetTouchInput;
-        QRuntime.$systemPrint        = $systemPrint;
-        QRuntime.$outputAppend       = $outputAppend;
-        QRuntime.$parseHexColor      = parseHexColor;
-        QRuntime.$Physics            = Matter;
-        QRuntime.$updateHostCodeCopyRuntimeDialogVisiblity = updateHostCodeCopyRuntimeDialogVisiblity;
-        QRuntime.$fontMap            = fontMap;
-        QRuntime.$onScreenHUDDisplay = (useIDE || useProfilerHUD) ? onScreenHUDDisplay : undefined;
-
-        QRuntime.$pauseAllSounds     = pauseAllSounds;
-        QRuntime.$resumeAllSounds    = resumeAllSounds;
-        QRuntime.makeEuroSmoothValue = makeEuroSmoothValue;
-        QRuntime.$navigator          = navigator;
-        QRuntime.$version            = version;
-        QRuntime.$prompt             = prompt;
-        QRuntime.evaluate_constant_expression = evaluate_constant_expression;
-
-        QRuntime.$LZString           = LZString;
-
-        // Conduit API is entirely implemented outside of the runtime files
-        QRuntime.make_conduit        = conduitNetwork.make_conduit;
-        QRuntime.conduit_iterate     = conduitNetwork.conduit_iterate;
-        QRuntime.conduit_send        = conduitNetwork.conduit_send;
-        QRuntime.conduit_close       = conduitNetwork.conduit_close;
-        QRuntime.set_node_netid      = conduitNetwork.set_node_netid;
-        QRuntime.get_node_netid      = conduitNetwork.get_node_netid;
-        QRuntime.get_conduit_online_status = conduitNetwork.get_conduit_online_status;
-        QRuntime.reset_conduits      = conduitNetwork.reset_conduits;
-        QRuntime.conduit_listen      = conduitNetwork.conduit_listen;
-
-        QRuntime.make_http           = make_http;
-        QRuntime.http_poll           = http_poll;
-
-        // When the game forces a framebuffer change, preserve the background to prevent flicker
-        QRuntime.$setFramebufferSize = function (w, h, p) { setFramebufferSize(w, h, p, true); };
-        QRuntime.$escapeHTMLEntities = escapeHTMLEntities;
-        QRuntime.$sleep              = useIDE ? null : sleep;
-        QRuntime.disconnect_guest    = disconnectGuest;
-        QRuntime.$notifyGuestsOfPostEffects = notifyGuestsOfPostEffects;
-        QRuntime.$resetEmulatorKeyState = resetEmulatorKeyState;
-        QRuntime.$computeQRCode = computeQRCode;
         QRuntime.$Object.prototype.toString = function () {
             return (this && this.$name) || QRuntime.unparse(this);
         };
 
-        // For save_local(), load_local(), and the OS menus
-        QRuntime.$storage            = quadplayStorage;
+        Object.assign(QRuntime, {
+            $quit_action: quitAction,
 
-        // For use by the online component
-        QRuntime.$wordsToNetID       = wordsToNetID;
-        QRuntime.$netIDToWords       = netIDToWords;
-        QRuntime.$netIDToSentence    = netIDToSentence;
-        QRuntime.$netIDToString      = netIDToString;
-        QRuntime.$changeMyHostNetID  = changeMyHostNetID;
-        QRuntime.$setMyOnlineName    = setMyOnlineName;
-        QRuntime.start_hosting       = $start_hosting;
-        QRuntime.stop_hosting        = stopHosting;
-        QRuntime.$startGuesting      = startGuesting;
-        QRuntime.$hideOnlineMenu     = hideOnlineMenu;
-        QRuntime.$isOffline          = isOffline;
-        QRuntime.$NET_ID_WORD_TABLE  = NET_ID_WORD_TABLE;
-        QRuntime.$showPopupMessage   = showPopupMessage;
-        QRuntime.$setRuntimeDialogVisible   = setRuntimeDialogVisible;
+            // Don't bother updating the mode graph if the IDE isn't loaded. That is, in exported
+            // more
+            $updateIDEModeGraph: useIDE ? $updateIDEModeGraph : function () {},
+
+            $window: window,
+            // Remove any base URL that appears to include the quadplay URL
+            $gameURL: getRuntimeGameURL(),
+            ...Object.fromEntries(['debugPrintEnabled', 'assertEnabled', 'todoEnabled', 'debugWatchEnabled', 'showEntityBoundsEnabled', 'showPhysicsEnabled'].map(
+                name => ['$' + name, document.getElementById(name).checked && useIDE])),
+            $onScreenHUDEnabled: useProfilerHUD || (document.getElementById('onScreenHUDEnabled').checked && useIDE),
+            $debug_watch: useIDE ? debug_watch : function () {},
+            $debug_print: useIDE ? debug_print : function () {},
+            assert,
+            $parse,
+            $submitFrame: submitFrame,
+            $requestInput: requestInput,
+            $updateInput: updateInput,
+            $resetTouchInput: resetTouchInput,
+            $systemPrint,
+            $outputAppend,
+            $parseHexColor: parseHexColor,
+            $Physics: Matter,
+            $updateHostCodeCopyRuntimeDialogVisiblity: updateHostCodeCopyRuntimeDialogVisiblity,
+            $fontMap: fontMap,
+            $onScreenHUDDisplay: (useIDE || useProfilerHUD) ? onScreenHUDDisplay : undefined,
+
+            $pauseAllSounds: pauseAllSounds,
+            $resumeAllSounds: resumeAllSounds,
+            makeEuroSmoothValue,
+            $navigator: navigator,
+            $version: version,
+            $prompt: prompt,
+            evaluate_constant_expression,
+
+            $LZString: LZString,
+
+            // Conduit API is entirely implemented outside of the runtime files
+            make_conduit: conduitNetwork.make_conduit,
+            conduit_iterate: conduitNetwork.conduit_iterate,
+            conduit_send: conduitNetwork.conduit_send,
+            conduit_close: conduitNetwork.conduit_close,
+            set_node_netid: conduitNetwork.set_node_netid,
+            get_node_netid: conduitNetwork.get_node_netid,
+            get_conduit_online_status: conduitNetwork.get_conduit_online_status,
+            reset_conduits: conduitNetwork.reset_conduits,
+            conduit_listen: conduitNetwork.conduit_listen,
+
+            make_http,
+            http_poll,
+
+            // When the game forces a framebuffer change, preserve the background to prevent flicker
+            $setFramebufferSize: function (w, h, p) { setFramebufferSize(w, h, p, true); },
+            $escapeHTMLEntities: escapeHTMLEntities,
+            $sleep: useIDE ? null : sleep,
+            disconnect_guest: disconnectGuest,
+            $notifyGuestsOfPostEffects: notifyGuestsOfPostEffects,
+            $resetEmulatorKeyState: resetEmulatorKeyState,
+            $computeQRCode: computeQRCode,
+
+            // For save_local(), load_local(), and the OS menus
+            $storage: quadplayStorage,
+
+            // For use by the online component
+            $wordsToNetID: wordsToNetID,
+            $netIDToWords: netIDToWords,
+            $netIDToSentence: netIDToSentence,
+            $netIDToString: netIDToString,
+            $changeMyHostNetID: changeMyHostNetID,
+            $setMyOnlineName: setMyOnlineName,
+            start_hosting: $start_hosting,
+            stop_hosting: stopHosting,
+            $startGuesting: startGuesting,
+            $hideOnlineMenu: hideOnlineMenu,
+            $isOffline: isOffline,
+            $NET_ID_WORD_TABLE: NET_ID_WORD_TABLE,
+            $showPopupMessage: showPopupMessage,
+            $setRuntimeDialogVisible: setRuntimeDialogVisible
+        });
 
         // Map the global midi object as read-only
         Object.defineProperty(QRuntime, 'midi', {value: midi, writable: false});
 
-        // For use by the controller remapping
-        QRuntime.$getIdealGamepads   = getIdealGamepads;
-        QRuntime.$setGamepadOrderMap = setGamepadOrderMap;
+        const gamepads = Object.seal([0, 1, 2, 3].map(makeGamepad));
 
-        // Accessors for touch and gamepads
-        const padXGetter = {
-            enumerable: true,
-            get: function () {
-                return this.$x * QRuntime.$scaleX;
-            }
-        };
+        Object.assign(QRuntime, {
+            // For use by the controller remapping
+            $getIdealGamepads: getIdealGamepads,
+            $setGamepadOrderMap: setGamepadOrderMap,
 
-        const dxGetter = {
-            enumerable: true,
-            get: function () {
-                return this.$dx * QRuntime.$scaleX;
-            }
-        };
-        
-        const padXXGetter = {
-            enumerable: true,
-            get: function () {
-                return this.$xx * QRuntime.$scaleX;
-            }
-        };
+            touch: makeTouch(),
 
-        const padXFramesGetter = {
-            enumerable: true,
-            get: function () {
-                return this.$x_frames;
-            }
-        };
-        
-        const padYGetter = {
-            enumerable: true,
-            get: function () {
-                return this.$y * QRuntime.$scaleY;
-            }
-        };
-        
-        const dyGetter = {
-            enumerable: true,
-            get: function () {
-                return this.$dy * QRuntime.$scaleY;
-            }
-        };
-        
-        const padYYGetter = {
-            enumerable: true,
-            get: function () {
-                return this.$yy * QRuntime.$scaleY;
-            }
-        };
+            gamepad_array: gamepads,
+            $controlSchemeTable: controlSchemeTable,
+            joy: gamepads[0],
+            $bind_gamepad_getters,
+            device_control,
+            $play_sound: play_sound,
+            stop_audio,
+            resume_audio,
+            set_volume,
+            set_playback_rate,
+            set_pitch,
 
-        const padYFramesGetter = {
-            enumerable: true,
-            get: function () {
-                return this.$y_frames;
-            }
-        };
-
-        const xyGetter = {
-            enumerable: true,
-            get: function () {
-                return {x: this.x, y: this.y}
-            }
-        };
-        
-        const hoverGetter = {
-            enumerable: true,
-            get: function () {
-                if (mouse.movement_x || (mouse.screen_x !== mouse.screen_x_prev) ||
-                    mouse.movement_y || (mouse.screen_y !== mouse.screen_y_prev)) {
-                    const ss = {x: mouse.screen_x, y: mouse.screen_y};
-                    return QRuntime.transform_ss_to_ws(ss);
-                } else {
-                    return undefined;
-                }
-            }
-        };
-
-        const dxyGetter = {
-            enumerable: true,
-            get: function () {
-                return {x: this.dx, y: this.dy}
-            }
-        };
-
-        const angleGetter = {
-            enumerable: true,
-            get: function () {
-                let a = (this.$angle * QRuntime.$scaleY + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
-                if (Math.abs(a + Math.PI) < 1e-10) { a = Math.PI; }
-                return a;
-            }
-        };
-
-        const dangleGetter = {
-            enumerable: true,
-            get: function () {
-                let a = (this.$dangle * QRuntime.$scaleY + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
-                if (Math.abs(a + Math.PI) < 1e-10) { a = Math.PI; }
-                return a;
-            }
-        };
-
-        const statusGetter = {
-            enumerable: true,
-            get: function() { return this.$status; }
-        };
-
-        function $bind_gamepad_getters(pad) {
-            Object.defineProperty(pad, 'x', padXGetter);
-            Object.defineProperty(pad, 'dx', dxGetter);
-            Object.defineProperty(pad, 'xx', padXXGetter);
-            Object.defineProperty(pad, 'x_frames', padXFramesGetter);
-            Object.defineProperty(pad, 'y', padYGetter);
-            Object.defineProperty(pad, 'dy', dyGetter);
-            Object.defineProperty(pad, 'yy', padYYGetter);
-            Object.defineProperty(pad, 'y_frames', padYFramesGetter);
-            Object.defineProperty(pad, 'xy', xyGetter);
-            Object.defineProperty(pad, 'dxy', dxyGetter);
-            Object.defineProperty(pad, 'angle', angleGetter);
-            Object.defineProperty(pad, 'dangle', dangleGetter);
-            Object.defineProperty(pad, 'status', statusGetter);
-        }
-
-        QRuntime.touch = {
-            screen_x: 0,
-            screen_y: 0,
-            screen_dx: 0,
-            screen_dy: 0,
-            a: 0,
-            pressed_a: 0,
-            released_a: 0
-        };
-
-        // Intentional error property to avoid typos
-        Object.defineProperty(QRuntime.touch, 'a_pressed', {get: function () { throw 'No touch.a_pressed property exists. Use touch.pressed_a'; }});
-        Object.defineProperty(QRuntime.touch, 'a_released', {get: function () { throw 'No touch.a_released property exists. Use touch.released_a'; }});
-        Object.defineProperty(QRuntime.touch, 'xy', {
-            enumerable: true,
-            get: function () {
-                return QRuntime.transform_ss_to_ws(this.screen_xy);
-            }
+            // set_pan is different because it has a standard library stub that processes the
+            // transformation before calling the browser version
+            $set_pan: set_pan,
+            get_audio_status,
+            debug_pause: onPauseButton
         });
-    
-        Object.defineProperty(QRuntime.touch, 'dxy', {
-            enumerable: true,
-            get: function () {
-                // Transform both ends of the vector and then subtract
-                const delta  = QRuntime.transform_ss_to_ws(this.screen_dxy);
-                const origin = QRuntime.transform_ss_to_ws({x: 0, y: 0});
 
-                return {
-                    x: delta.x - origin.x,
-                    y: delta.y - origin.y
-                };
-            }
-        });
-        Object.defineProperty(QRuntime.touch, 'x', {
-            enumerable: true,
-            get: function () {
-                return this.xy.x;
-            }
-        });
-        Object.defineProperty(QRuntime.touch, 'y', {
-            enumerable: true,
-            get: function () {
-                return this.xy.y;
-            }
-        });
-        Object.defineProperty(QRuntime.touch, 'dx', {
-            enumerable: true,
-            get: function () {
-                return this.dxy.x;
-            }
-        });
-        Object.defineProperty(QRuntime.touch, 'dy', {
-            enumerable: true,
-            get: function () {
-                return this.dxy.y;
-            }
-        });
-        Object.defineProperty(QRuntime.touch, 'screen_xy', {
-            enumerable: true,
-            get: function () {
-                return {x: this.screen_x, y: this.screen_y};
-            }
-        });
-        Object.defineProperty(QRuntime.touch, 'screen_dxy', {
-            enumerable: true,
-            get: function () {
-                return {x: this.screen_dx, y: this.screen_dy};
-            }
-        });
-        Object.defineProperty(QRuntime.touch, 'hover', hoverGetter);
-        Object.seal(QRuntime.touch);
-        
-        QRuntime.gamepad_array = Object.seal([0, 0, 0, 0]);
-        const COLOR_ARRAY = ['f5a', '0af', 'ed3', '4e4'];
-
-        for (let p = 0; p < 4; ++p) {
-            const type = 'Quadplay';
-
-            // These will be overridden immediately on the first call to updateInput()
-            // if the id of the underlying device has changed.
-            let controlBindings = JSON.parse(quadplayStorage.getItem('pad0' + p) || 'null');
-            if (! controlBindings) {
-                controlBindings = {id: isMobile ? 'mobile' : '', type: defaultControlType(p)};
-            }
-
-            const player_color = parseHexColor(COLOR_ARRAY[p]);
-            const pad = {
-                // Set on connection
-                $guest_name: '',
-
-                $status: 'absent',
-
-                // Set from network updates
-                $guest_latest_state: null,
-                
-                $x: 0, $dx: 0, $xx: 0, $x_frames: 0,
-                $y: 0, $dy: 0, $yy: 0, $y_frames: 0,
-                $angle:0, $dangle:0,
-                a:0, b:0, c:0, d:0, e:0, f:0, $p:0, q:0,
-                pressed_a:0, pressed_b:0, pressed_c:0, pressed_d:0, pressed_e: 0, pressed_f:0, $pressed_p:0, pressed_q:0,
-                released_a:0, released_b:0, released_c:0, released_d:0, released_e:0, released_f:0, $released_p:0, released_q:0,
-                index: p,
-                player_color: Object.freeze({r:player_color.r, g:player_color.g, b:player_color.b}),
-                type: controlBindings.type,
-                prompt: Object.freeze(Object.assign({'##': '' + (p + 1)}, controlSchemeTable[controlBindings.type])),
-
-                // May be the empty string
-                $id: controlBindings.id,
-                $analog: [0, 0, 0, 0, 0, 0],
-                $rumble: function (frames) {},
-                $name: `gamepad_array[${p}]`
-            };
-
-            $bind_gamepad_getters(pad);
-            QRuntime.$controlSchemeTable = controlSchemeTable;
-
-            for (let b of "abcdefq") {
-                Object.defineProperty(pad, b + '_pressed', {get: function () { throw 'No gamepad.' + b + '_pressed property exists. Use gamepad.pressed_' + b; }});
-                Object.defineProperty(pad, b + '_released', {get: function () { throw 'No gamepad.' + b + '_released property exists. Use gamepad.released_' + b; }});
-            }
-
-            Object.defineProperty(pad, 'online_name', {
-                enumerable: true,
-                get: function () {
-                    if (! isHosting || this.index === 0) {
-                        return myOnlineName;
-                    } else {
-                        return this.$guest_name;
-                    }
-                }
-            });
-            QRuntime.gamepad_array[p] = Object.seal(pad);
-        }
-        QRuntime.joy = QRuntime.gamepad_array[0];
-        QRuntime.$bind_gamepad_getters = $bind_gamepad_getters;
-        QRuntime.device_control  = device_control;
-        QRuntime.$play_sound     = play_sound;
-        QRuntime.stop_audio      = stop_audio;
-        QRuntime.resume_audio    = resume_audio;
-        QRuntime.set_volume      = set_volume;
-        QRuntime.set_playback_rate = set_playback_rate;
-        QRuntime.set_pitch       = set_pitch;
-        
-        // set_pan is different because it has a standard library stub that processes the
-        // transformation before calling the browser version
-        QRuntime.$set_pan        = set_pan;
-        QRuntime.get_audio_status= get_audio_status;
-        QRuntime.debug_pause     = onPauseButton;
-        
         if (oncomplete) { oncomplete(); }
     }
 
@@ -3734,7 +3549,7 @@ function deep_clone(src, alreadySeen) {
         alreadySeen.set(src, v);
         // We sometimes add extra properties to arrays. Catch these as well
         // as the numeric indices.
-        for (let k in src) {
+        for (const k in src) {
             const i = parseInt(k);
             if (isNaN(i)) {
                 // Object key
@@ -3756,7 +3571,7 @@ function deep_clone(src, alreadySeen) {
         // Some generic object that is safe to clone
         const clone = Object.create(null);
         alreadySeen.set(src, clone);
-        for (let key in src) {
+        for (const key in src) {
             clone[key] = deep_clone(src[key], alreadySeen);
         }
         
@@ -3788,7 +3603,7 @@ function frozenDeepClone(src, alreadySeen) {
             v[i] = frozenDeepClone(src[i], alreadySeen);
         }
         return Object.freeze(v);
-    } else switch (typeof src) {
+    } else {switch (typeof src) {
         case 'string':
         case 'number':
         case 'undefined':
@@ -3796,20 +3611,20 @@ function frozenDeepClone(src, alreadySeen) {
         return src;
 
         case 'object': {
-            let clone = Object.create(null);
+            const clone = Object.create(null);
             alreadySeen.set(src, clone);
-            for (let key in src) {
+            for (const key in src) {
                 if (key === '$name') { clone.$name = src.$name; continue; }
                 if (key[0] === '$') {
-                    throw 'Illegal constant field name: "' + key + '"';
+                    throw new Error('Illegal constant field name: "' + key + '"');
                 }
                 clone[key] = frozenDeepClone(src[key], alreadySeen);
             }
             return Object.freeze(clone);
         }
 
-        default: throw 'Cannot clone an object of type ' + (typeof src);
-    } // switch
+        default: throw new Error('Cannot clone an object of type ' + (typeof src));
+    }} // switch
 }
 
 
@@ -3870,7 +3685,7 @@ function makeConstants(environment, constants, CREDITS) {
     const REFERENCE_PASS = true;
 
     for (const key in constants) {
-        if (key[0] === '$') { throw 'Illegal constant field name: "' + key + '"'; }
+        if (key[0] === '$') { throw new Error('Illegal constant field name: "' + key + '"'); }
         redefineConstantByName(environment, key, alreadySeen, ! REFERENCE_PASS);
     }
     CONSTANTS.$name = 'CONSTANTS';
@@ -3992,7 +3807,7 @@ function recursiveDefineConstantChain(json, value, debugJson, debugValue, alread
     console.assert(json.url === undefined);
 
     const newObj = json.type === 'array' ? [] : {};
-    for (let k in value) {
+    for (const k in value) {
         const j = json.value[k];
         const v = value[k];
 
@@ -4128,7 +3943,7 @@ function redefineReference(environment, key, globalReference) {
  */
 function parseIdentifierExpression(input) {
     const baseMatch = input.match(/^\s*([^\s\[\]"\()\.]+)/);
-    if (! baseMatch) { throw "Cannot parse"; }
+    if (! baseMatch) { throw new Error("Cannot parse"); }
     
     const base = baseMatch[1];
     const modifier_array = [];
@@ -4173,11 +3988,11 @@ function evaluate_constant_expression(expr) {
 
     // Color literals
     if (expr[0] === '#') {
-        return parseHexColor(json.value.substring(1));
+        return parseHexColor(expr.substring(1));
     }
 
     // Try to parse as a simple constant
-    const {result, next, isError} = $parse(expr);
+    const {result, isError} = $parse(expr);
 
     // Trivial case of a simple constant
     if (! isError) {
@@ -4188,17 +4003,17 @@ function evaluate_constant_expression(expr) {
     const {base, modifier_array} = parseIdentifierExpression(expr);
 
     let value;
-    if (QRuntime.ASSETS.hasOwnProperty(base)) {
+    if (Object.hasOwn(QRuntime.ASSETS, base)) {
         value = QRuntime.ASSETS[base];
-    } else if (QRuntime.CONSTANTS.hasOwnProperty(base)) {
+    } else if (Object.hasOwn(QRuntime.CONSTANTS, base)) {
         value = QRuntime.CONSTANTS[base];
     } else {
-        throw `Illegal expression in evaluate_constant_expression(): "${expr}"`;
+        throw new Error(`Illegal expression in evaluate_constant_expression(): "${expr}"`);
     }
 
     for (const modifier of modifier_array) {
         if (value === undefined) {
-            throw "Cannot evaluate proprties of a nil asset or constant in evaluate_constant_expression()";
+            throw new Error("Cannot evaluate properties of a nil asset or constant in evaluate_constant_expression()");
         } else {
             value = value[modifier.expr];
         }
@@ -4557,11 +4372,8 @@ function loadGameAndConfigureUI(url, callback, loadFast, noUpdateCode) {
     copyMenu.style.display = (isQuadserver && locallyHosted(gameURL)) ? 'block' : 'none';
     
     // Update checkbox state
-    const checkbox = document.getElementById('autoPauseCheckbox');
-    if (checkbox) {
-        checkbox.checked = autoPauseEnabled || false;
-        document.getElementById('autoPauseLabel').textContent = useIDE ? 'Pause when inactive' : 'Sleep when inactive';
-    }
+    document.getElementById('autoPauseCheckbox').checked = autoPauseEnabled || false;
+    document.getElementById('autoPauseLabel').textContent = useIDE ? 'Pause when inactive' : 'Sleep when inactive';
     
     // Let the boot screen show before appending in the following code
     const loadFunction = function() {
@@ -4611,7 +4423,7 @@ function loadGameAndConfigureUI(url, callback, loadFast, noUpdateCode) {
             // the game uses load_local or save_local (technically only one should be required, but
             // a game might do something wierd like save a key solely for the IDE to read.)
             // This DOES intentionally show these menu items when in the IDE.
-            const showImportExport = (url !== launcherURL) && (getQueryString('kiosk') || '0') == '0' && (resourceStats.usesAPI['save_local'] || resourceStats.usesAPI['load_local']);
+            const showImportExport = (url !== launcherURL) && (getQueryString('kiosk') || '0') === '0' && (resourceStats.usesAPI['save_local'] || resourceStats.usesAPI['load_local']);
             document.getElementById('saveGameMenuSection').style.display = showImportExport ? 'block' : 'none';
 
             // Show arcade keyboard options based on game setting and IDE status
@@ -4725,6 +4537,7 @@ function loadGameAndConfigureUI(url, callback, loadFast, noUpdateCode) {
                 if (! loadFast) {                          
                     // See if this project is in git
                     serverGitCommand('status .', function (text, code) {
+                        void text;
                         if (code === 0) {
                             gameSource.versionControl = 'git';
                             document.getElementById('versionControl').style.visibility = 'visible';
@@ -4865,10 +4678,6 @@ function showContextMenu(parent) {
         parent = document.getElementById(parent);
     }
 
-    if (! parent) {
-        parent = document.getElementsByTagName('body')[0];
-    }
-
     parent.appendChild(customContextMenu);
     
     customContextMenu.style.left = event.pageX + 'px';
@@ -4877,6 +4686,7 @@ function showContextMenu(parent) {
 }
 
 document.addEventListener('mousedown', function (event) {
+    void event;
     resumeAudioOnUserInteraction();
     if (customContextMenu.style.visibility === 'visible') {
         customContextMenu.style.visibility = 'hidden';
@@ -4884,6 +4694,7 @@ document.addEventListener('mousedown', function (event) {
 });
 
 document.addEventListener('touchstart', function (event) {
+    void event;
     resumeAudioOnUserInteraction();
 }, {passive: true});
 
@@ -5054,7 +4865,8 @@ for (const option of [
     if (option.isDOMElement) {
         const element = document.getElementById(option.name);
         if (element) {
-            element.checked = JSON.parse(quadplayStorage.getItem(option.name) ?? option.defaultValueString);
+            const storedValueString = quadplayStorage.getItem(option.name);
+            element.checked = JSON.parse((storedValueString === null) ? option.defaultValueString : storedValueString);
         } else {
             console.error(option.name + " HTML element not found");
         }
@@ -5188,7 +5000,7 @@ if (getQueryString('kiosk') === '1') {
     document.getElementById('body').classList.add('noKiosk');
 }
 
-// Perform initial page and game load in maximal mode rather than showing the ununitialized
+// Perform initial page and game load in maximal mode to hide the uninitialized
 // layout. If not in IDE mode this will be overriden with a new mode when the game
 // loads and we know if we need emulator controls.
 if (! useIDE) {
@@ -5205,7 +5017,7 @@ setCodeEditorFontSize(parseFloat(quadplayStorage.getItem('codeEditorFontSize') |
 // When not in the IDE, force the dots color scheme
 setColorScheme(useIDE ? (quadplayStorage.getItem('colorScheme') || 'dots') : 'dots');
 {
-    let tmp = gamepadOrderMap = (quadplayStorage.getItem('gamepadOrderMap') || '0123').split('');
+    const tmp = gamepadOrderMap = (quadplayStorage.getItem('gamepadOrderMap') || '0123').split('');
     for (let i = 0; i < tmp.length; ++i) {
         tmp[i] = parseInt(tmp[i]);
     }
@@ -5303,26 +5115,23 @@ reloadRuntime(function () {
             setUIMode(newMode, noFullscreen);
         }
 
-        const appLoadingOverlay = document.getElementById('appLoadingOverlay');
-        if (appLoadingOverlay) {
-            if (! useIDE) {
-                // Done loading outside of the IDE.  Now show the
-                // welcome screen. The appLoadingOverlay prevented
-                // players from launching the game before loading
-                // completed. The welcome screen forces an interaction
-                // to lift browser restrictions.
-                document.getElementById('appWelcomeOverlay').style.visibility = 'visible';
-                
-                if (gamepadButtonPressedWhileAppLoading) {
-                    // Immediately push the welcome button if the player already
-                    // pressed a gamepad button
-                    onAppWelcomeTouch();
-                }
-            }
+        if (! useIDE) {
+            // Done loading outside of the IDE.  Now show the
+            // welcome screen. The appLoadingOverlay prevented
+            // players from launching the game before loading
+            // completed. The welcome screen forces an interaction
+            // to lift browser restrictions.
+            document.getElementById('appWelcomeOverlay').style.visibility = 'visible';
             
-            // Remove the loading screen permanently now that page loading has completed
-            appLoadingOverlay.remove();
+            if (gamepadButtonPressedWhileAppLoading) {
+                // Immediately push the welcome button if the player already
+                // pressed a gamepad button
+                onAppWelcomeTouch();
+            }
         }
+        
+        // Remove the loading screen permanently now that page loading has completed
+        document.getElementById('appLoadingOverlay').remove();
 
         if (useIDE) {
             onProjectSelect(null, 'game', gameSource.jsonURL);

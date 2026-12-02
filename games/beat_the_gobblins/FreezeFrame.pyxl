@@ -12,7 +12,7 @@ freeze_frames = freeze_frames_val
 frame
 ───────────────────────────────────────────────────────────
 
-// this mode just holds the rendering for a bit then returns
+// this mode freezes the rendering for a bit then returns
 if mode_frames > freeze_frames:
     pop_mode()
 

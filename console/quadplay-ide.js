@@ -5,6 +5,7 @@
  */
 "use strict";
 
+let soundEditorCurrentSound = null;
 
 /** UI callback for a project tree control element is clicked. Sometimes
     also directly called by debugging tools to force a display to load in
@@ -27,52 +28,20 @@ function onProjectSelect(target, type, object) {
     // editor is likely to crash at this point with undefined
     // children.
     if (! gameSource || ! gameSource.json || ! useIDE) { return; }
-    
-    // Hide all editors
-    const editorPane = document.getElementById('editorPane');
-    for (let i = 0; i < editorPane.children.length; ++i) {
-        editorPane.children[i].style.visibility = 'hidden';
-    }
 
-    // Default to hiding the Find in Files button until a code editor session sets it
-    if (typeof updateFindInFilesButtonVisibility === 'function') { updateFindInFilesButtonVisibility(undefined); }
-    
-    const gameEditor    = document.getElementById('gameEditor');
-    const modeEditor    = document.getElementById('modeEditor');
+    hideProjectEditors();
     const codePlusFrame = document.getElementById('codePlusFrame');
-
-    // Hide the viewers within the content pane for the code editor
-    const editorContentFrame = document.getElementById('editorContentFrame');
-    for (let i = 0; i < editorContentFrame.children.length; ++i) {
-        editorContentFrame.children[i].style.visibility = 'hidden';
-    }
-    // Safari paints media controls through an ancestor's visibility: hidden
-    document.querySelector('#soundEditor audio').style.display = 'none';
-
-    const codeEditor     = document.getElementById('codeEditor');
-    const spriteEditor   = document.getElementById('spriteEditor');
-    const soundEditor    = document.getElementById('soundEditor');
-    const mapEditor      = document.getElementById('mapEditor');
-    const docEditor      = document.getElementById('docEditor');
-
-    document.getElementById('spriteEditorHighlight').style.visibility =
-        document.getElementById('spriteEditorPivot').style.visibility = 'hidden';
-    
-    let list = document.getElementsByClassName('selectedProjectElement');
-    for (let i = 0; i < list.length; ++i) {
-        list[i].classList.remove('selectedProjectElement');
-    }
 
     if ((type === 'mode') && (object === undefined)) {
         // Select the mode diagram itself
         target.classList.add('selectedProjectElement');
+        const modeEditor = document.getElementById('modeEditor');
         // Skip visualization if game is running and useIDE is true since the mode diagram
         // was already created during game restart to highlight the active mode for debugging
         if (!(useIDE && QRuntime && QRuntime.$gameMode)) {
             visualizeModes(modeEditor);
         }
         modeEditor.style.visibility = 'visible';
-        if (typeof updateFindInFilesButtonVisibility === 'function') { updateFindInFilesButtonVisibility(undefined); }
         return;
     }
 
@@ -80,29 +49,7 @@ function onProjectSelect(target, type, object) {
     if (type === 'doc') {
         // Documents
         target.classList.add('selectedProjectElement');
-        showGameDoc(object);
-        docEditor.style.visibility = 'visible';
-        codePlusFrame.style.visibility = 'visible';
-
-        codePlusFrame.style.gridTemplateRows = `auto 0px 0px 1fr`;
-        
-        if (object.endsWith('.md') ||
-            object.endsWith('.html') ||
-            object.endsWith('.txt')) {
-
-            // Show the editor after loading the content
-            if (fileContents[object] !== undefined) {
-                setCodeEditorDividerFromStorage();
-                setCodeEditorSession(object);
-            } else {
-                // Load and set the contents
-                LoadManager.fetchOne({forceReload: true}, object, 'text', null, function (doc) {
-                    fileContents[object] = doc;
-                    setCodeEditorDividerFromStorage();
-                    setCodeEditorSession(object);
-                });
-            }
-        }
+        showProjectDoc(object);
         return;
     }
 
@@ -113,6 +60,7 @@ function onProjectSelect(target, type, object) {
     if (type === 'game') {
         // The game metadata
         if (target) { target.classList.add('selectedProjectElement'); }
+        const gameEditor = document.getElementById('gameEditor');
         visualizeGame(gameEditor, gameSource.jsonURL, gameSource.json);
         gameEditor.style.visibility = 'visible';
         codePlusFrame.style.visibility = 'visible';
@@ -138,68 +86,118 @@ function onProjectSelect(target, type, object) {
         
     case 'mode':
     case 'script':
-        {
-            // See if there is already an open editor session, and create one if it
-            // doesn't exist
-            const url = (type === 'mode') ? object.url : object;
-            setCodeEditorSession(url);
-            // Show the code editor and hide the content pane
-            codePlusFrame.style.visibility = 'visible';
-            codePlusFrame.style.gridTemplateRows = '0px 0px auto 1fr';
-            document.getElementById('codeEditorDivider').style.visibility = 'hidden';
-        }
+        // See if there is already an open editor session, and create one if it
+        // doesn't exist
+        setCodeEditorSession((type === 'mode') ? object.url : object);
+        // Show the code editor and hide the content pane
+        codePlusFrame.style.visibility = 'visible';
+        codePlusFrame.style.gridTemplateRows = '0px 0px auto 1fr';
+        document.getElementById('codeEditorDivider').style.visibility = 'hidden';
         break;
         
     case 'asset':
-        console.assert(object);
-        const url = object.$url || object.src;
-        // Find the underlying gameSource.asset key for this asset so
-        // that we can fetch it again if needed
-        let assetName;
-        for (const k in gameSource.assets) {
-            const asset = gameSource.assets[k];
-            if (asset === object) {
-                assetName = k;
-                break;
-            } else if (asset.spritesheet && asset.spritesheet === object) {
-                // Spritesheet on a map
-                assetName = asset.$name + '.spritesheet';
-                break;
-            }
-        }
-        console.assert(assetName, 'Could not find asset name for ' + object);
-        setCodeEditorSession(object.$jsonURL, assetName);
-
-        // Show the code editor and the content pane
-        codePlusFrame.style.visibility = 'visible';
-        setCodeEditorDividerFromStorage();
-        const spriteEditorCanvas = document.getElementById('spriteEditorCanvas');
-        const spriteEditorHighlight = document.getElementById('spriteEditorHighlight');
-        const spriteEditorPivot = document.getElementById('spriteEditorPivot');
-        const spriteEditorInfo = document.getElementById('spriteEditorInfo');
-        spriteEditorHighlight.style.visibility = 'hidden';
-        spriteEditorPivot.style.visibility = 'hidden';
-        spriteEditorCanvas.onmousemove = spriteEditorCanvas.onmousedown = undefined;
-        spriteEditorAsset = object;
-        spriteEditorAssetName = assetName;
-
-        if (/\.png$/i.test(url)) {
-            showPNGEditor(object, assetName);
-        } else if (/\.mp3$/i.test(url)) {
-            soundEditor.style.visibility = 'visible';
-            soundEditorCurrentSound = object;
-            document.querySelector('#soundEditor audio').style.display = '';
-            document.querySelector('#soundEditor audio').src = object.$url;
-        } else if (/\.tmx$/i.test(url)) {
-            visualizeMap(object);
-            mapEditor.style.visibility = 'visible';
-        }
+        showProjectAsset(object);
         break;
     }
 }
 
 
-let soundEditorCurrentSound = null;
+/* Hides every editor and viewer in the editor pane, and clears the selection in the project tree */
+function hideProjectEditors() {
+    for (const child of document.getElementById('editorPane').children) {
+        child.style.visibility = 'hidden';
+    }
+
+    // Default to hiding the Find in Files button until a code editor session sets it
+    updateFindInFilesButtonVisibility(undefined);
+
+    // Hide the viewers within the content pane for the code editor
+    for (const child of document.getElementById('editorContentFrame').children) {
+        child.style.visibility = 'hidden';
+    }
+    // Safari paints media controls through an ancestor's visibility: hidden
+    document.querySelector('#soundEditor audio').style.display = 'none';
+
+    document.getElementById('spriteEditorHighlight').style.visibility =
+        document.getElementById('spriteEditorPivot').style.visibility = 'hidden';
+
+    // Copy the live collection, which shrinks as each element loses the class
+    for (const element of Array.from(document.getElementsByClassName('selectedProjectElement'))) {
+        element.classList.remove('selectedProjectElement');
+    }
+}
+
+
+/* Shows the document at `url` in the doc viewer, with the code editor below it for a text document */
+function showProjectDoc(url) {
+    showGameDoc(url);
+    document.getElementById('docEditor').style.visibility = 'visible';
+    const codePlusFrame = document.getElementById('codePlusFrame');
+    codePlusFrame.style.visibility = 'visible';
+
+    codePlusFrame.style.gridTemplateRows = `auto 0px 0px 1fr`;
+    
+    if (url.endsWith('.md') ||
+        url.endsWith('.html') ||
+        url.endsWith('.txt')) {
+
+        // Show the editor after loading the content
+        if (fileContents[url] !== undefined) {
+            setCodeEditorDividerFromStorage();
+            setCodeEditorSession(url);
+        } else {
+            // Load and set the contents
+            LoadManager.fetchOne({forceReload: true}, url, 'text', null, function (doc) {
+                fileContents[url] = doc;
+                setCodeEditorDividerFromStorage();
+                setCodeEditorSession(url);
+            });
+        }
+    }
+}
+
+
+/* Shows the asset `object` in the code editor and in the viewer for its file type */
+function showProjectAsset(object) {
+    console.assert(object);
+    const url = object.$url || object.src;
+    // Find the underlying gameSource.asset key for this asset so
+    // that we can fetch it again if needed
+    let assetName;
+    for (const k in gameSource.assets) {
+        const asset = gameSource.assets[k];
+        if (asset === object) {
+            assetName = k;
+            break;
+        } else if (asset.spritesheet && asset.spritesheet === object) {
+            // Spritesheet on a map
+            assetName = asset.$name + '.spritesheet';
+            break;
+        }
+    }
+    console.assert(assetName, 'Could not find asset name for ' + object);
+    setCodeEditorSession(object.$jsonURL, assetName);
+
+    // Show the code editor and the content pane
+    document.getElementById('codePlusFrame').style.visibility = 'visible';
+    setCodeEditorDividerFromStorage();
+    const spriteEditorCanvas = document.getElementById('spriteEditorCanvas');
+    spriteEditorCanvas.onmousemove = spriteEditorCanvas.onmousedown = undefined;
+    setSpriteEditorAsset(object, assetName);
+
+    if (/\.png$/i.test(url)) {
+        showPNGEditor(object, assetName);
+    } else if (/\.mp3$/i.test(url)) {
+        document.getElementById('soundEditor').style.visibility = 'visible';
+        soundEditorCurrentSound = object;
+        document.querySelector('#soundEditor audio').style.display = '';
+        document.querySelector('#soundEditor audio').src = object.$url;
+    } else if (/\.tmx$/i.test(url)) {
+        visualizeMap(object);
+        document.getElementById('mapEditor').style.visibility = 'visible';
+    }
+}
+
 
 function setEditorTitle(url) {
     const editorTitle = document.getElementById('editorTitle');
@@ -219,21 +217,19 @@ function showGameDoc(url, useFileContents) {
 
     const srcdoc = useFileContents ? fileContents[url] : undefined;
 
-    // Store old scroll position
+    // Store old scroll position when reloading the same document
     let oldScrollX = 0, oldScrollY = 0;
-    {
+    if (preserveScroll) {
         const element = document.getElementById('doc');
-        if (element) {
-            if (element.contentWindow) {
-                // Only works when the document is on the same domain
-                const doc = element.contentWindow.document;
-                const html = doc.getElementsByTagName('html')[0];
-                oldScrollX = Math.max(html.scrollLeft, doc.body.scrollLeft);
-                oldScrollY = Math.max(html.scrollTop, doc.body.scrollTop);
-            } else {
-                oldScrollX = element.scrollLeft;
-                oldScrollY = element.scrollTop;
-            }
+        if (element.contentWindow) {
+            // Only works when the document is on the same domain
+            const doc = element.contentWindow.document;
+            const html = doc.getElementsByTagName('html')[0];
+            oldScrollX = Math.max(html.scrollLeft, doc.body.scrollLeft);
+            oldScrollY = Math.max(html.scrollTop, doc.body.scrollTop);
+        } else {
+            oldScrollX = element.scrollLeft;
+            oldScrollY = element.scrollTop;
         }
     }
     
@@ -245,7 +241,8 @@ function showGameDoc(url, useFileContents) {
     if (url.endsWith('.html')) {
         // Includes the .md.html case
         
-        if (srcdoc !== undefined && false) {
+        const USE_LOADED_SRCDOC = false;
+        if (srcdoc !== undefined && USE_LOADED_SRCDOC) {
             // TODO: Why would we want this case? It causes problems with reloads
             
             // Already loaded content.
@@ -286,13 +283,14 @@ margin-top: 0; padding-top: 0
 <script src='${markdeepURL}'></script>\n`;
         }
 
-        if (srcdoc !== undefined && false) {
+        const USE_LOADED_SRCDOC = false;
+        if (srcdoc !== undefined && USE_LOADED_SRCDOC) {
             document.getElementById('doc').srcdoc = markdeepify(srcdoc);
         } else {
             LoadManager.fetchOne({
                 errorCallback: function () { console.log('Error while loading', url); },
                 forceReload: true}, url, 'text', null,  function (text) {
-                    document.getElementById('doc').srcdoc = markdeepify(srcdoc);
+                    document.getElementById('doc').srcdoc = markdeepify(text);
                 });
         }
     } else {
@@ -690,7 +688,7 @@ function createProjectWindow(gameSource) {
             s += `<li id="projectAsset_${assetName}" ${contextMenu} onclick="onProjectSelect(event.target, 'asset', gameSource.assets['${assetName}'])" class="clickable ${type} ${badge}" title="${assetName} (${asset.$jsonURL})"><code>${assetName}</code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</li>`;
 
             if (type === 'map') {
-                for (let k in asset.spritesheet_table) {
+                for (const k in asset.spritesheet_table) {
                     const badge = isBuiltIn(asset.spritesheet_table[k].$jsonURL) ? 'builtin' : (isRemote(asset.spritesheet_table[k].$jsonURL) ? 'remote' : '');
                     s += `<ul><li id="projectAsset_${assetName}.${k}" onclick="onProjectSelect(event.target, 'asset', gameSource.assets['${assetName}'].spritesheet_table['${k}'])" class="clickable sprite ${badge}" title="${k} (${asset.spritesheet_table[k].$jsonURL})"><code>${k}</code></li></ul>\n`;
                 }
@@ -721,7 +719,7 @@ function createProjectWindow(gameSource) {
 
     // Update to the stored state
     const button = document.getElementById('projectPinButton');
-    button.checked = quadplayStorage.getItem('projectPinButtonEnabled') == 'true';
+    button.checked = quadplayStorage.getItem('projectPinButtonEnabled') === 'true';
     onProjectPinToggle(document.getElementById('projectPinButton'));
 }
 

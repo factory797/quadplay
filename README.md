@@ -4,7 +4,7 @@
 
 - [Play games online](https://factory797.github.io/quadplay/console/quadplay.html?)
 - [Install on Windows](https://factory797.github.io/quadplay/tools/windows-install-quadplay.cmd)
-- [Install on macOS or Linux](https://github.com/morgan3d/quadplay/archive/main.zip)
+- [Install on macOS or Linux](https://github.com/factory797/quadplay/archive/main.zip)
 - [Preview the web IDE](https://factory797.github.io/quadplay/console/quadplay.html?IDE=1&game=quad://games/quadpaddle)
 - [Read the manual](https://factory797.github.io/quadplay/doc/manual.md.html)
 

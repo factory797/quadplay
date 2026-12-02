@@ -2,7 +2,9 @@
 
 """ Sorts JSON file.  Useful for maintaining diff consistency. """
 
+# Python standard library
 import argparse
+
 import workjson
 
 

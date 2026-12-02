@@ -2,12 +2,11 @@
 
 """ Generate the reference .sprite.json for quadplay sprites. """
 
-import argparse
-import workjson
-import os
-import sys
+# Python standard library
+import argparse, os, struct, sys
+from typing import Any, Iterator, Optional
 
-import quad_utils
+import workjson, quad_utils
 
 # @TODO: Add a requirements.txt or such to make setting up the virtualenv easy.
 
@@ -32,8 +31,7 @@ def parse_args():
         default=None,
         nargs=2,
         type=int,
-        help="Set the size of sprite in the sprite sheet.  If not set, will "
-        "assume a full image sprite."
+        help="Set the size of sprite in the sprite sheet.  If not set, will assume a full image sprite."
     )
     parser.add_argument(
         '-l',
@@ -47,19 +45,14 @@ def parse_args():
         '--game',
         default=quad_utils.detect_default_game(),
         type=str,
-        help='Name of the game to add the sprite to.  It not provided, will'
-        ' not add to game json.'
+        help='Name of the game to add the sprite to.  It not provided, will not add to game json.'
     )
     parser.add_argument(
         "-a",
         "--aseprite",
         type=str,
         default=None,
-        help=(
-            "Specify the location of aseprite json file.  If exporting from "
-            "aseprite, see the manual section for more detail on the best way"
-            " to export sprites for quadplay from aseprite."
-        )
+        help="Specify the location of aseprite json file.  If exporting from aseprite, see the manual section for more detail on the best way to export sprites for quadplay from aseprite."
     )
 
     grp = parser.add_mutually_exclusive_group(required=True)
@@ -68,20 +61,14 @@ def parse_args():
         '--new',
         action="store_true",
         default=False,
-        help=(
-            'Indicates this is a new sprite to add, rather than an existing '
-            'sprite to update.'
-        )
+        help='Indicates this is a new sprite to add, rather than an existing sprite to update.'
     )
     grp.add_argument(
         "-u",
         "--update",
         action="store_true",
         default=False,
-        help=(
-            "Look in the game's json file and update sprites in this"
-            " directory.  Implies --force."
-        )
+        help="Look in the game's json file and update sprites in this directory.  Implies --force."
     )
 
     parser.add_argument(
@@ -96,33 +83,23 @@ def parse_args():
 
     if args.size:
         args.size = {"x": args.size[0], "y": args.size[1]}
-    else:
-        try:
-            import PIL
-        except ImportError:
-            print("Unable to import PIL.  Consider `pip install pillow`.")
-            sys.exit(1)
 
     return args
 
 
 # @{ utilities for reading from aseprite data
-def _frame(fnum, top_data, size, name):
+def _frame(fnum: int, top_data: dict[str, Any], size: dict[str, Any], name: str) -> dict[str, float]:
     """Convert Aseprite pixel coordinate frame to quadplay sprite coord"""
 
-    try:
-        print("  {}".format(top_data["frames"][fnum]["filename"]))
-        pixel_coordinate = top_data["frames"][fnum]["frame"]
-        if name not in top_data["frames"][fnum]["filename"]:
-            raise NotImplementedError(
-                "Error: tag {} not in filename field {}, can happen when tags"
-                "are inside of other tags (not currently supported).".format(
-                    name,
-                    top_data["frames"][fnum]["filename"]
-                )
+    print("  {}".format(top_data["frames"][fnum]["filename"]))
+    pixel_coordinate = top_data["frames"][fnum]["frame"]
+    if name not in top_data["frames"][fnum]["filename"]:
+        raise NotImplementedError(
+            "Error: tag {} not in filename field {}, can happen when tags are inside of other tags (not currently supported).".format(
+                name,
+                top_data["frames"][fnum]["filename"]
             )
-    except (IndexError, NotImplementedError):
-        __import__("ipdb").set_trace()
+        )
 
     return {
         "x": pixel_coordinate["x"]/size["x"],
@@ -137,12 +114,12 @@ extrp_map = {
 }
 
 
-def _frames(ms):
+def _frames(ms: float) -> float:
     """convert aseprites frame times in ms to # of 60hz frames"""
     return (ms / 1000.0)*60.0
 
 
-def _extract_durations(startf, endf, top_data):
+def _extract_durations(startf: int, endf: int, top_data: dict[str, Any]) -> list[float]:
     # endf is the last frame inclusive.
     until = endf + 1
     return [
@@ -152,17 +129,18 @@ def _extract_durations(startf, endf, top_data):
     ]
 
 
-def _extract_from_aseprite_json(aseprite_json):
+def _extract_from_aseprite_json(aseprite_json: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """Extract aseprite metadata (tags!) from aseprite JSON"""
 
     with open(aseprite_json) as fi:
         aseprite_data = workjson.loads(fi.read())
 
     # sentinel to detect the format of the json
-    if "aseprite" not in aseprite_data.get("meta", {}).get("app", ""):
+    if ("meta" not in aseprite_data or
+            "app" not in aseprite_data["meta"] or
+            "aseprite" not in aseprite_data["meta"]["app"]):
         raise NotImplementedError(
-            "Error: tried to read aseprite data from {}, but is not in "
-            "an aseprite json format this script understands."
+            "Error: tried to read aseprite data from {}, but is not in an aseprite json format this script understands.".format(aseprite_json)
         )
 
     # figure out the sprite dimension
@@ -178,18 +156,14 @@ def _extract_from_aseprite_json(aseprite_json):
             this_width = frame_data["frame"].get("w")
         except TypeError as e:
             raise RuntimeError(
-                "JSON format was not as expected for aseprite json files."
-                "  This tool only understands files exported in 'ARRAY' mode, "
-                "not 'HASH' mode from aseprite.  Aseprite file: '{}', "
-                "error: '{}'".format(aseprite_json, e)
+                "JSON format was not as expected for aseprite json files.  This tool only understands files exported in 'ARRAY' mode, not 'HASH' mode from aseprite.  Aseprite file: '{}', error: '{}'".format(aseprite_json, e)
             )
         this_height = frame_data["frame"].get("h")
         width = width or this_width
         height = height or this_height
         if (width, height) != (this_width, this_height):
             raise NotImplementedError(
-                "Quadplay doesn't support variable size sprites. "
-                "found: {} and {}".format(
+                "Quadplay doesn't support variable size sprites. found: {} and {}".format(
                     (this_width, this_height),
                     (width, height)
                 )
@@ -200,16 +174,21 @@ def _extract_from_aseprite_json(aseprite_json):
     name_map = {}
     tag_map = aseprite_data["meta"].get("frameTags", {})
     for tag_data in tag_map:
-        name = tag_data["name"]
         print(
             "TAG: {} from {} to {}".format(
-                name, tag_data["from"], tag_data["to"]
+                tag_data["name"], tag_data["from"], tag_data["to"]
             )
         )
-        name_map[name] = {
-            "start": _frame(tag_data["from"], aseprite_data, size, name),
-            "end": _frame(tag_data["to"], aseprite_data, size, name),
-            "extrapolate": extrp_map.get(tag_data["direction"], "clamp"),
+        if tag_data["direction"] not in extrp_map:
+            raise NotImplementedError(
+                "Error: tag '{}' has aseprite direction '{}', which quadplay cannot express.  quadplay animations support the aseprite directions forward and pingpong.".format(
+                    tag_data["name"], tag_data["direction"]
+                )
+            )
+        name_map[tag_data["name"]] = {
+            "start": _frame(tag_data["from"], aseprite_data, size, tag_data["name"]),
+            "end": _frame(tag_data["to"], aseprite_data, size, tag_data["name"]),
+            "extrapolate": extrp_map[tag_data["direction"]],
             "frames": _extract_durations(
                 tag_data["from"],
                 tag_data["to"],
@@ -221,34 +200,42 @@ def _extract_from_aseprite_json(aseprite_json):
 # @}
 
 
+def _png_size(filepath: str) -> dict[str, int]:
+    """Read the width and height from the PNG IHDR header."""
+    with open(filepath, 'rb') as fi:
+        header = fi.read(24)
+    if header[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError("Error: '{}' is not a PNG file.".format(filepath))
+    width, height = struct.unpack('>II', header[16:24])
+    return {"x": width, "y": height}
+
+
 def make_sprite(
-    filepath,
-    size,
-    license,
-    game,
+    filepath: str,
+    size: Optional[dict[str, Any]],
+    license: str,
+    game: str,
     # path to the aseprite .json (_not_ the quadplay .sprite.json)
-    aseprite_json=None,
+    aseprite_json: Optional[str] = None,
     # force overwrite an existing sprite.json
-    force=False,
+    force: bool = False,
     # add the sprite to the game.json
-    add_to_game_json=False,
-):
+    add_to_game_json: bool = False,
+) -> None:
     """take a file and build a quadplay sprite JSON"""
 
     # quadplay requires the .sprite.json
     basename, suffix = os.path.splitext(os.path.basename(filepath))
     outpath = os.path.splitext(filepath)[0] + ".sprite.json"
 
-    if suffix.lower() not in (".png"):
+    if suffix.lower() != ".png":
         raise NotImplementedError(
-            "Quadplay only supports png sprite sheets at the moment, "
-            "got filepath: '{}' with suffix: '{}'".format(filepath, suffix)
+            "Quadplay only supports png sprite sheets at the moment, got filepath: '{}' with suffix: '{}'".format(filepath, suffix)
         )
 
     if os.path.exists(outpath) and not force:
         raise RuntimeError(
-            "File '{}' already exists, to overwrite existing file, use "
-            "'--force' argument.".format(outpath)
+            "File '{}' already exists, to overwrite existing file, use '--force' argument.".format(outpath)
         )
 
     # if the user specifies size on the commandline, don't change it in the
@@ -264,9 +251,7 @@ def make_sprite(
             size = ase_size
 
     if not size:
-        from PIL import Image
-        im = Image.open(filepath)
-        size = {"x": im.size[0], "y": im.size[1]}
+        size = _png_size(filepath)
 
     # read in the base data to preserve attributes that aseprite doesn't
     # preserve, like "pivot".  Hopefully over time Aseprite will allow adding
@@ -312,7 +297,7 @@ def make_sprite(
     print("Added '{}' to '{}'".format(sprite_asset_name, game))
 
 
-def _extract_sprites(from_game):
+def _extract_sprites(from_game: str) -> Iterator[tuple[str, Any, Any]]:
     with open("{}.game.json".format(from_game)) as fi:
         game_data = workjson.loads(fi.read())
 

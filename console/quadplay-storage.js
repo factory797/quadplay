@@ -1,7 +1,7 @@
 /* Copyright Shmuel Ravensky. LGPL 3.0 License */
 "use strict";
 
-/* Synchronous string key-value store with the localStorage interface, held in
+/* Synchronous string key-value store with the localStorage interface, stored in
    memory and written through to IndexedDB. storageLoad() fills the table from
    the database before any other quadplay script runs, so every getItem() call
    is synchronous. */

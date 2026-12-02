@@ -2,6 +2,12 @@
 // Parts of the IDE that are for editing source and JSON files using ace.js
 // This file is only loaded when useIDE = true
 
+// The quadplay✜ mode and theme are in console/ace; ace.js looks for every other
+// mode, theme, and extension in its own directory, console/vendor/ace. These
+// calls run before the first setMode and setTheme.
+ace.config.setModuleUrl('ace/mode/pyxlscript', 'ace/mode-pyxlscript.js');
+ace.config.setModuleUrl('ace/theme/quadplay', 'ace/theme-quadplay.js');
+
 // How long to wait for new input before saving, to avoid
 // constant disk churn
 const CODE_EDITOR_SAVE_DELAY_SECONDS = 5;
@@ -21,7 +27,7 @@ let savesPending = 0;
 /** Array of pending save callbacks. It is possible for savesPending to be nonzero
     when this is empty if the callbacks have run but the saves themselves haven't
     completed. */
-let pendingSaveCallbacks = [];
+const pendingSaveCallbacks = [];
 function removePendingSaveCallback(callback) {
     const i = pendingSaveCallbacks.indexOf(callback);
     if (i !== -1) {
@@ -61,6 +67,7 @@ function onCodeEditorSearchButton() {
 
 
 function onCodeEditorUndoButton(event) {
+    void event;
     if (aceEditor) {
         aceEditor.undo();
     }
@@ -68,6 +75,7 @@ function onCodeEditorUndoButton(event) {
 
 
 function onCodeEditorRedoButton(event) {
+    void event;
     if (aceEditor) {
         aceEditor.redo();
     }
@@ -127,7 +135,7 @@ function updateCodeEditorSession(url, bodyText) {
     console.assert(session, 'Editor session not found!');
     console.assert(session.aux.url === url, 'Inconsistent url in codeEditorSessionMap');
 
-    if (typeof bodyText === 'undefined' || typeof bodyText === 'null') {
+    if (bodyText === undefined || bodyText === null) {
         bodyText = '\n';
     } else if (typeof bodyText !== 'string') {
         bodyText = WorkJSON.stringify(bodyText, undefined, 4);
@@ -447,24 +455,30 @@ function autocorrectSession(session) {
 }
 
 
+/* Patterns for the declarations that the code editor's API list shows. An event is a name
+   followed by a separator on the next line. */
+const CODE_EDITOR_API_PATTERN = Object.freeze({
+    def:       /^def\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/,
+    letConst:  /^(?:let|const)\s+([a-zA-Z_][a-zA-Z0-9_]*)/,
+    event:     /^[ ]*(init|enter|frame|leave|pop_mode|[\$_A-Z][a-zA-Z_0-9]*)[ ]*(\([^\n\)]*\))?[ ]*(\bfrom[ ]+[\$_A-Za-z][\$A-Za-z_0-9]*)?\s*$/,
+    separator: /^((?:-|─|—|━|⎯){5,})[ ]*$/
+});
+
+
 /* One session per edited file is created */
 function updateCodeEditorAPIList() {
     const dropdown = document.getElementById('codeEditorAPIList');
-    if (!dropdown || !aceEditor) return;
+    if (!dropdown || !aceEditor) {return;}
     
     const session = aceEditor.getSession();
-    if (!session || !session.aux || !session.aux.url) return;
+    if (!session || !session.aux || !session.aux.url) {return;}
     
     // Show/hide dropdown based on file type
-    if (session.aux.fileType === 'pyxl') {
-        dropdown.style.display = 'block';
-    } else {
-        dropdown.style.display = 'none';
-        return;
-    }
+    const isPyxl = session.aux.fileType === 'pyxl';
+    dropdown.style.display = isPyxl ? 'block' : 'none';
+    if (! isPyxl) { return; }
     
-    const content = session.getValue();
-    const lines = content.split('\n');
+    const lines = session.getValue().split('\n');
     
     // Clear existing options except the first one
     dropdown.innerHTML = '<option value="">Go to API...</option>';
@@ -473,83 +487,32 @@ function updateCodeEditorAPIList() {
     const variables = [];
     const events = [];
     
-    // Regex patterns
-    const defPattern = /^def\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/;
-    const letConstPattern = /^(?:let|const)\s+([a-zA-Z_][a-zA-Z0-9_]*)/;
-    const eventPattern = /^[ ]*(init|enter|frame|leave|pop_mode|[\$_A-Z][a-zA-Z_0-9]*)[ ]*(\([^\n\)]*\))?[ ]*(\bfrom[ ]+[\$_A-Za-z][\$A-Za-z_0-9]*)?\s*$/;
-    const separatorPattern = /^((?:-|─|—|━|⎯){5,})[ ]*$/;
-    
-    for (let i = 0; i < lines.length; ++i) {
-        const line = lines[i];
-        
-        // Check for functions
-        const defMatch = line.match(defPattern);
-        if (defMatch) {
-            functions.push({name: defMatch[1] + '()', line: i + 1});
+    lines.forEach(function (line, i) {
+        const defMatch = line.match(CODE_EDITOR_API_PATTERN.def);
+        if (defMatch) { functions.push({name: defMatch[1] + '()', line: i + 1}); }
+
+        const varMatch = line.match(CODE_EDITOR_API_PATTERN.letConst);
+        if (varMatch) { variables.push({name: varMatch[1], line: i + 1}); }
+
+        const eventMatch = line.match(CODE_EDITOR_API_PATTERN.event);
+        if (eventMatch && (i + 1 < lines.length) && CODE_EDITOR_API_PATTERN.separator.test(lines[i + 1])) {
+            events.push({name: eventMatch[1], line: i + 1});
         }
-        
-        // Check for variables/constants
-        const varMatch = line.match(letConstPattern);
-        if (varMatch) {
-            variables.push({name: varMatch[1], line: i + 1});
-        }
-        
-        // Check for events (look for name followed by separator on next line)
-        const eventMatch = line.match(eventPattern);
-        if (eventMatch && i + 1 < lines.length) {
-            const nextLine = lines[i + 1];
-            if (separatorPattern.test(nextLine)) {
-                events.push({name: eventMatch[1], line: i + 1});
-            }
-        }
-    }
+    });
     
-    // Sort each section alphabetically
-    const nameComparator = (a, b) => a.name.localeCompare(b.name);
-    functions.sort(nameComparator);
-    variables.sort(nameComparator);
-    events.sort(nameComparator);
-    
-    // Add sections with separators
-    if (variables.length > 0) {
+    // Add each nonempty section, sorted alphabetically, as an option group
+    for (const [label, entries] of [['Variables', variables], ['Functions', functions], ['Events', events]]) {
+        if (entries.length === 0) { continue; }
         const group = document.createElement('optgroup');
-        group.label = 'Variables';
-        variables.forEach(variable => {
-            const option = document.createElement('option');
-            option.value = variable.line;
-            option.textContent = variable.name;
-            group.appendChild(option);
-        });
-        dropdown.appendChild(group);
-    }
-    
-    if (functions.length > 0) {
-        const group = document.createElement('optgroup');
-        group.label = 'Functions';
-        functions.forEach(func => {
-            const option = document.createElement('option');
-            option.value = func.line;
-            option.textContent = func.name;
-            group.appendChild(option);
-        });
-        dropdown.appendChild(group);
-    }
-    
-    if (events.length > 0) {
-        const group = document.createElement('optgroup');
-        group.label = 'Events';
-        events.forEach(event => {
-            const option = document.createElement('option');
-            option.value = event.line;
-            option.textContent = event.name;
-            group.appendChild(option);
-        });
+        group.label = label;
+        entries.sort(function (a, b) { return a.name.localeCompare(b.name); });
+        for (const entry of entries) { group.appendChild(new Option(entry.name, entry.line)); }
         dropdown.appendChild(group);
     }
 }
 
 function onCodeEditorAPIListChange(dropdown) {
-    if (!dropdown.value || !aceEditor) return;
+    if (!dropdown.value || !aceEditor) {return;}
     
     const lineNumber = parseInt(dropdown.value);
     aceEditor.gotoLine(lineNumber, 0, true);
@@ -562,7 +525,7 @@ function onCodeEditorAPIListChange(dropdown) {
 function createCodeEditorSession(url, bodyText, assetName) {
     console.assert(url);
     console.assert(! codeEditorSessionMap.has(url));
-    if (typeof bodyText === 'undefined' || typeof bodyText === 'null') {
+    if (bodyText === undefined || bodyText === null) {
         bodyText = '\n';
     } else if (typeof bodyText !== 'string') {
         bodyText = WorkJSON.stringify(bodyText, undefined, 4);
@@ -622,6 +585,7 @@ function createCodeEditorSession(url, bodyText, assetName) {
         
         // onchange handler
         session.on('change', function (delta) {
+            void delta;
             if (session.aux.ignoreChange) {
                 // Programmatic update using setValue, not a change
                 // due to the user. Do not try to save or autocorrect.
@@ -676,7 +640,7 @@ function createCodeEditorSession(url, bodyText, assetName) {
                     setCodeEditorSessionMode(session, 'Saving<span class="blink">...</span>');
 
                     // Update the file contents immediately
-                    let contents = session.getValue();
+                    const contents = session.getValue();
                     fileContents[url] = contents;
 
                     // Test whether the JSON file can successfully
@@ -688,7 +652,7 @@ function createCodeEditorSession(url, bodyText, assetName) {
                             parseOK = false;
                             WorkJSON.parse(contents);
                             parseOK = true;
-                        } catch (e) {
+                        } catch {
                             console.log('Saved but did not reload ' + url + ' because it cannot parse correctly in the current state.');
                         }
                     }
@@ -1092,7 +1056,6 @@ function showImportModeDialog() {
             const path = (file.indexOf('/') === -1) ? '' : file.replace(/\/[^\/]+$/, '/');
             const rest = file.replace(/^.*\//, '');
             const base = rest.replace(/\..+?$/, '');
-            const ext  = rest.replace(/^[^\.]+/, '');
             s += `<li ${disable ? '' : 'onclick="onImportModeListSelect(this)"'}>${path}<b style="color:#000">${base}</b></li>\n`;
         }
         s += '</ol>';
@@ -1324,7 +1287,7 @@ function onNewDocCreate() {
         }
 
         const gameJSON = gameSource.json;
-        gameJSON.docs.push({name: name, url: name + format});
+        gameJSON.docs.push(name + format);
         
         // Write the file and then reload
         serverWriteFiles([{filename: docFilename, contents: templateBody, encoding: 'utf8'},
@@ -1332,19 +1295,18 @@ function onNewDocCreate() {
                          function () {
                              loadGameAndConfigureUI(window.gameURL, function () {
                                  // Find the doc in the new project and select it
-                                 for (let i = 0; i < gameSource.docs.length; ++i) {
-                                     if (gameSource.docs[i].name === name) {
-                                         // Found the match
-                                         onProjectSelect(document.getElementById('DocItem_' + doc), 'doc', gameSource.docs[i]);
-                                         return;
-                                     }
+                                 const docURL = makeURLAbsolute(window.gameURL, name + format);
+                                 if (gameSource.docs.indexOf(docURL) !== -1) {
+                                     onProjectSelect(document.getElementById('DocItem_' + docURL), 'doc', docURL);
+                                 } else {
+                                     console.log('Could not find ' + docURL);
                                  }
-                                 console.log('Could not find ' + name);
                              });
                          });
     },
                          
                          function (reason, url) {
+                             void url;
                              console.log('fail', reason);
                          });
     
@@ -1556,10 +1518,7 @@ function updateEmulatorBottomDividerLayout(dividerTop) {
     
     // In Test mode, also update editorPane to match debuggerPane position
     if (uiMode === 'Test') {
-        const editorPane = document.getElementById('editorPane');
-        if (editorPane) {
-            editorPane.style.top = `calc(${dividerTop}px + var(--divider-thickness))`;
-        }
+        document.getElementById('editorPane').style.top = `calc(${dividerTop}px + var(--divider-thickness))`;
     }
     
     // Call onResize to update screenBorder scaling when emulator size changes
@@ -1648,12 +1607,8 @@ function updateTodoList() {
 
         // Track the current top-level section or function
         // in which the todos occur
-        let currentParseEvent = {url: url, line: undefined, name: undefined};
-        let currentParseFunction = {url: url, line: undefined, name: undefined};
-
-        // Location of the previous newline in source, which
-        // is used when parsing sections
-        let prevNewLinePos = -1;
+        const currentParseEvent = {url: url, line: undefined, name: undefined};
+        const currentParseFunction = {url: url, line: undefined, name: undefined};
 
         // Table mapping all sections (with insertion order mapping
         // the order in which they appear) to arrays of the todos.
@@ -1693,7 +1648,6 @@ function updateTodoList() {
                         currentParseFunction.name = undefined;
                     }
                 }
-                prevNewLinePos = b;
                 
             } else if (a < b) {
                 // "todo(" appears before the next newline
@@ -1757,7 +1711,7 @@ function updateTodoList() {
         result += '</b></td></tr>\n';
 
         let first = true;
-        for (let sectionName in sectionTable) {
+        for (const sectionName in sectionTable) {
             const section = sectionTable[sectionName];
             
             // Put headers between groups of todos
@@ -1865,7 +1819,7 @@ function showModeContextMenu(mode) {
     s += `<hr><div onmousedown="onRemoveMode('${mode.name}')"><span style="margin-left:-18px; width:18px; display:inline-block; text-align:center">&times;</span>Remove ${mode.name}</div>`
 
     customContextMenu.innerHTML = s;
-    showContextMenu('project');
+    showContextMenu('projectPane');
 }
 
 
@@ -1983,7 +1937,7 @@ function showScriptContextMenu(scriptURL) {
     s += `<hr><div onmousedown="onRemoveScript('${scriptURL}')"><span style="margin-left:-18px; width:18px; display:inline-block; text-align:center">&times;</span>Remove ${filename}</div>`
 
     customContextMenu.innerHTML = s;
-    showContextMenu('project');
+    showContextMenu('projectPane');
 }
 
 
@@ -2077,7 +2031,7 @@ function showDocContextMenu(docURL) {
     s += `<hr><div onmousedown="onRemoveDoc('${docURL}')"><span style="margin-left:-18px; width:18px; display:inline-block; text-align:center">&times;</span>Remove ${filename}</div>`
 
     customContextMenu.innerHTML = s;
-    showContextMenu('project');
+    showContextMenu('projectPane');
 }
 
 
@@ -2206,6 +2160,7 @@ function findInFiles(query, options, scope) {
   Returns and array of match objects with lineNumber and lineContent
  */
 function searchInFile(url, content, query, options) {
+    void url;
     const matches = [];
     const lines = content.split('\n');
     
@@ -2239,6 +2194,9 @@ function escapeRegExp(string) {
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+
+// Store the last right-click position for context menu operations
+let lastRightClickPosition = null;
 
 /*
 Shows a custom context menu for the editor with options based on selection or word under cursor
@@ -2290,9 +2248,6 @@ function showEditorContextMenu(event) {
 }
 
 
-// Store the last right-click position for context menu operations
-let lastRightClickPosition = null;
-
 /*
 Gets the word under the text cursor in the editor, or at the last right-click position if available
 
@@ -2328,7 +2283,7 @@ function isLanguageKeyword(word) {
         'def': true, 'return': true, 'break': true, 'continue': true,
         'let': true, 'const': true, 'local': true,
         'nil': true, 'and': true, 'or': true, 'not': true, 'xor': true,
-        'true': true, 'false': true, 'nil': true, 'infinity': true,
+        'true': true, 'false': true, 'infinity': true,
     };
     
     return keywords[word] || false;
@@ -2444,7 +2399,7 @@ function onEditorFindInFiles() {
 Go to definition of the word under the editor's text cursor
 */
 function onEditorGoToDefinition() {
-    let identifier = getWordUnderCursor();
+    const identifier = getWordUnderCursor();
     // Clear the stored position after use
     lastRightClickPosition = null;
     
@@ -2556,7 +2511,7 @@ function findDefinitionInProject(identifier) {
     // Search each file
     for (const url of filesToSearch) {
         const content = fileContents[url];
-        if (! content) continue;
+        if (! content) {continue;}
         
         const definition = searchForDefinitionInFile(identifier, content, url, currentUrl, cursorPos);
         if (definition) {

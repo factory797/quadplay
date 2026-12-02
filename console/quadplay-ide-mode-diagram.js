@@ -72,270 +72,11 @@ function modeNameToModeGraphModeId(modeName) {
     return `mode_graph_mode_${modeName.replace(/[^A-Za-z0-9_\-\.]/g, '_')}`;
 }
 
-/** Generates an SVG visualization of the game's mode graph.
+/* Size of a mode node in the mode graph. The Play node is 1.3 times larger. */
+const MODE_GRAPH_NODE_WIDTH = 120, MODE_GRAPH_NODE_HEIGHT = 28;
 
-Key assumptions:
-- gameSource.modes contains all game modes with their names and URLs
-- gameSource.json.start_mode is set to a valid mode name
-- fileContents contains the source code for all modes
-- dagre library is loaded
-
-Global state dependencies:
-- Reads: gameSource, fileContents
-- Writes: modeEditor.innerHTML
-- May call: setErrorStatus() if start mode is missing or invalid mode references found
-
-The visualization uses a color scheme based on node position in the graph,
-with special handling for the 'Play' mode node. Edge colors are inherited
-from their source nodes.
-*/
-function visualizeModes(modeEditor) {
-    // dagre API: https://github.com/dagrejs/graphlib/wiki/API-Reference#graph-api
-    
-    /* Computes and stores the maximum X and Y distances from the center of mass,
-    and the maximum normalized Euclidean distance of all mode nodes.
-    Excludes the $START node from calculations. Results are stored on the nodeToHTMLColor function. */
-    function computeGraphLayoutBounds() {
-        let sumX = 0, sumY = 0;
-        let nodeCount = 0;
-        
-        // First pass: compute center of mass
-        graph.nodes().forEach(function(v) {
-            const node = graph.node(v);
-            // The start node is always gray and should not be included in the metrics
-            if (node.label === '$START') { return; }
-
-            sumX += node.x;
-            sumY += node.y;
-            ++nodeCount;
-        });
-        
-        const centerX = sumX / nodeCount;
-        const centerY = sumY / nodeCount;
-        
-        // Second pass: compute max X and Y distances
-        let maxXDistance = 0;
-        let maxYDistance = 0;
-        graph.nodes().forEach(function(v) {
-            const node = graph.node(v);
-            // Skip the start node
-            if (node.label === '$START') { return; }
-            
-            const dx = Math.abs(node.x - centerX);
-            const dy = Math.abs(node.y - centerY);
-            maxXDistance = Math.max(maxXDistance, dx);
-            maxYDistance = Math.max(maxYDistance, dy);
-        });
-        
-        // Ensure denominators are at least 1
-        maxXDistance = Math.max(maxXDistance, 1);
-        maxYDistance = Math.max(maxYDistance, 1);
-        
-        // Third pass: compute max normalized Euclidean distance
-        let maxNormalizedDistance = 0;
-        graph.nodes().forEach(function(v) {
-            const node = graph.node(v);
-            // Skip the start node
-            if (node.label === '$START') { return; }
-            
-            const dx = (node.x - centerX) / maxXDistance;
-            const dy = (node.y - centerY) / maxYDistance;
-            maxNormalizedDistance = Math.max(maxNormalizedDistance, Math.hypot(dx, dy));
-        });
-        
-        // Ensure denominator is at least 1
-        maxNormalizedDistance = Math.max(maxNormalizedDistance, 1);
-        
-        // Fourth pass: compute clockwise ordering of nodes
-        const nodes = [];
-        graph.nodes().forEach(function(v) {
-            const node = graph.node(v);
-            // Skip the start node
-            if (node.label === '$START') { return; }
-            
-            // Compute angle relative to center of mass, ensuring it's non-negative
-            const angle = Math.atan2(node.y - centerY, node.x - centerX) + 2 * Math.PI;
-            nodes.push({node: node, angle: angle});
-        });
-        
-        // Sort nodes by angle clockwise
-        nodes.sort((a, b) => (a.angle - b.angle));
-        
-        // Assign color order
-        nodes.forEach((item, index) => {
-            item.node.colorOrder = index;
-        });
-        
-        // Store as properties on the nodeToHTMLColor function
-        nodeToHTMLColor.centerOfMass = {x: centerX, y: centerY};
-        nodeToHTMLColor.maxXDistance = maxXDistance;
-        nodeToHTMLColor.maxYDistance = maxYDistance;
-        nodeToHTMLColor.maxNormalizedDistance = maxNormalizedDistance;
-        nodeToHTMLColor.numNodes = nodeCount;
-    }
-    
-    function nodeToHTMLColor(node) {
-        if (node.label === 'Play') {
-            // Force the Play node to white. It is almost always near
-            // the center of the graph and nearly white anyway, but
-            // this improves contrast.
-            return '#fff';
-        }
-        
-        if (node.label === '$START') {
-            // $START is a virtual node inserted for graph visualization
-            // that connects to the game's actual starting mode
-            return '#888';
-        }
-
-        // Compute hue based on node's clockwise ordering
-        const hue = (270 + 360 * node.colorOrder / nodeToHTMLColor.numNodes) % 360;
-
-        // Compute normalized distance from center of mass, using max(..., 1) inline
-        const dx = (node.x - nodeToHTMLColor.centerOfMass.x) / Math.max(nodeToHTMLColor.maxXDistance, 1);
-        const dy = (node.y - nodeToHTMLColor.centerOfMass.y) / Math.max(nodeToHTMLColor.maxYDistance, 1);
-        const distance = Math.hypot(dx, dy) / Math.max(nodeToHTMLColor.maxNormalizedDistance, 1);
-
-        // Compute saturation from distance
-        let saturation = distance * 0.5 + 0.1;
-        
-        // Decrease saturation for purple-blue colors
-        const purpleness = Math.pow(1 - Math.max(0, Math.min(1, Math.abs((hue - 290) / 60))), 1.5);
-        saturation *= (1 - 0.55 * purpleness);
-        
-        // Convert HSV to RGB using QRuntime function
-        const rgb = QRuntime.artist_hsv_to_rgb({
-            h: hue / 360,
-            s: saturation,
-            v: 1
-        });
-        
-        return `rgb(${Math.round(rgb.r * 255)}, ${Math.round(rgb.g * 255)}, ${Math.round(rgb.b * 255)})`;
-    }
-    
-    // Get nodes
-    const nodeArray = [], nodeTable = {};
-    let startNode = null;
-    for (let m = 0; m < gameSource.modes.length; ++m) {
-        const mode = gameSource.modes[m];
-        // Skip system modes
-        if (mode.name[0] === '$') { continue; }
-
-        const isStart = (gameSource.json.start_mode === mode.name);
-        const node = {name: mode.name, label: mode.name, edgeArray:[], isStart:isStart};
-        if (isStart) { startNode = node; }
-        nodeArray.push(node);
-        nodeTable[mode.name] = node;
-    }
-
-    if (! startNode) {
-        setErrorStatus('No start mode specified.');
-        return;
-    }
-
-    const setModeRegexp = /\b(set_mode|push_mode)\s*\(([^,_)]+)(?:.*)\)(?:\s*because\s*"([^"\n]*)")?/g;
-    const reset_gameRegexp = /\breset_game\s*\(.*\)(?:\s*because\s*"([^"\n]*)")?/g;
-
-    // Modes that have links back to their parent mode, whether
-    // entered by set_mode or push_mode. These have to be processed
-    // after all other links are discovered.
-    let backLinks = [];
-    
-    // Get edges for each node
-    for (let m = 0; m < gameSource.modes.length; ++m) {
-        const mode = gameSource.modes[m];
-        const name = mode.name.replace(/^.*\/|\*/g, '');
-        // Skip system modes
-        if (name[0] === '$') { continue; }
-        const code = fileContents[mode.url];
-
-        const edgeArray = nodeTable[name].edgeArray;
-        for (let match = setModeRegexp.exec(code), lineNumber = 1, lastIndex = 0; 
-            match;
-            match = setModeRegexp.exec(code)) {
-            
-            // Count newlines between last match and current match so that we can assign a line number
-            lineNumber += (code.slice(lastIndex, match.index).match(/\n/g) || []).length;
-            lastIndex = match.index;
-
-            const to = nodeTable[match[2]];
-            if (to) {
-                edgeArray.push({to: to, label: match[3], type: match[1], url: mode.url, lineNumber: lineNumber});
-            } else {
-                setErrorStatus(mode.url + ': set_mode to nonexistent mode ' + match[2]);
-                return;
-            }
-        } // for each set_mode statement
-
-        // Don't bother using efficient line number 
-        for (let match = reset_gameRegexp.exec(code); match; match = reset_gameRegexp.exec(code)) {
-            edgeArray.push({to: startNode, label: match[1], type: 'reset_game', url: mode.url, lineNumber: code.substring(0, match.index).split('\n').length});
-        } // for each set_mode statement
-    } // for each mode
-
-    //////////////////////////////////////////////////////////////////////////////////////
-    // Convert to the layout API
-    const graph = new dagre.graphlib.Graph({directed:true, multigraph:true});
-    const nodeWidth = 120, nodeHeight = 28;
-    // https://github.com/dagrejs/dagre/wiki#configuring-the-layout
-    graph.setGraph({rankdir: 'TB', ranksep: 70});
-    graph.setDefaultEdgeLabel(function() { return {}; });
-
-    // Add the $START node
-    graph.setNode('$START', {
-        label: '$START',
-        width: nodeWidth,
-        height: nodeHeight,
-        isStart: true
-    });
-
-    let edgeId = 0;
-    for (let n = 0; n < nodeArray.length; ++n) {
-        const node = nodeArray[n];
-        // Make the play node a little larger than the others
-        const scale = (node.label === 'Play') ? 1.3 : 1.0;
-        graph.setNode(node.name,
-                      {label:    node.label,
-                       width:    scale * nodeWidth,
-                       height:   scale * nodeHeight,
-                       isStart:  node.isStart,
-                       mode:     gameSource.modes.find(mode => mode.name === node.label)});
-
-        // Add edge from $START to the start mode
-        if (node.isStart) {
-            graph.setEdge('$START', node.name,
-                {label: '',
-                 width: 20,
-                 height: 10,
-                 labelpos: 'c'
-                }, 'edge' + edgeId);
-            ++edgeId;
-        }
-
-        for (let e = 0; e < node.edgeArray.length; ++e) {
-            const edge = node.edgeArray[e];
-            graph.setEdge(node.name, edge.to.name,
-                          {label:     edge.label,
-                           width:     edge.label ? edge.label.length * 5 : 0,
-                           height:    10,
-                           labelpos:  'c',
-                           bidir:     (edge.type === 'push_mode'),
-                           url:       edge.url,
-                           lineNumber:edge.lineNumber
-                          }, 'edge' + edgeId);
-            ++edgeId;
-        }
-    }
-    
-    // Compute layout on the mode graph
-    dagre.layout(graph);
-
-
-    computeGraphLayoutBounds();
-
-    // Render the mode graph to SVG
-    let svg = `<svg class="modeGraph" width=${graph._label.width + 40} height=${graph._label.height + 60} viewbox="-20 -30 ${graph._label.width + 40} ${graph._label.height + 100}" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">`;
-    svg += `<defs><filter id="shadow"><feDropShadow dx="0" dy="2" stdDeviation="2" y="-25%" height="150%" flood-opacity="0.5" filterUnits="userSpaceOnUse"/></filter>
+/* SVG filters for the mode graph */
+const MODE_GRAPH_SVG_DEFS = `<defs><filter id="shadow"><feDropShadow dx="0" dy="2" stdDeviation="2" y="-25%" height="150%" flood-opacity="0.5" filterUnits="userSpaceOnUse"/></filter>
 <filter id="outerglow">
 <feDropShadow dx="0" dy="0" stdDeviation="0.5" flood-opacity="1.0" flood-color="#302b2b" filterUnits="userSpaceOnUse"/>
 <feDropShadow dx="0" dy="0" stdDeviation="1" flood-opacity="1.0" flood-color="#302b2b" filterUnits="userSpaceOnUse"/>
@@ -356,13 +97,176 @@ function visualizeModes(modeEditor) {
   <feComposite in="white" in2="blur" operator="in" result="whiteBlur"/>
   <feComposite in="SourceGraphic" in2="whiteBlur" operator="over"/>
 </filter>
-</defs>`
+</defs>`;
 
-    // If there are two edges that share a node which cross each other
-    // when rendered, see if swapping their rendering endpoints eliminates
-    // the crossing. This tends to occur because incoming edges always
-    // go to the bottom of nodes and outgoing edges always go to the top.
 
+/** Generates an SVG visualization of the game's mode graph.
+
+Key assumptions:
+- gameSource.modes contains all game modes with their names and URLs
+- gameSource.json.start_mode is set to a valid mode name
+- fileContents contains the source code for all modes
+- dagre library is loaded
+
+Global state dependencies:
+- Reads: gameSource, fileContents
+- Writes: modeEditor.innerHTML
+- May call: setErrorStatus() if start mode is missing or invalid mode references found
+
+The visualization uses a color scheme based on node position in the graph,
+with special handling for the 'Play' mode node. Edge colors are inherited
+from their source nodes.
+*/
+function visualizeModes(modeEditor) {
+    const nodeArray = modeGraphNodes();
+    if (! nodeArray) { return; }
+
+    const graph = layoutModeGraph(nodeArray);
+    computeGraphLayoutBounds(graph);
+    uncrossModeGraphEdges(graph);
+
+    // Render the mode graph to SVG
+    let svg = `<svg class="modeGraph" width=${graph._label.width + 40} height=${graph._label.height + 60} viewbox="-20 -30 ${graph._label.width + 40} ${graph._label.height + 100}" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">`;
+    svg += MODE_GRAPH_SVG_DEFS;
+
+    graph.edges().forEach(function (e, i) {
+        svg += modeGraphEdgeSVG(graph, e, i);
+    });
+
+    // Nodes on top of everything
+    graph.nodes().forEach(function (v) {
+        svg += modeGraphNodeSVG(graph.node(v));
+    });
+
+    modeEditor.innerHTML = svg + '</svg>';
+}
+
+
+/* The nodes of the mode graph, one per mode other than the system modes, each with the
+   array of its outgoing edges from set_mode, push_mode, and reset_game. Returns undefined
+   and sets the error status when the start mode is missing or a mode change names a
+   nonexistent mode. */
+function modeGraphNodes() {
+    // Get nodes
+    const nodeArray = [], nodeTable = {};
+    let startNode = null;
+    for (const mode of gameSource.modes) {
+        // Skip system modes
+        if (mode.name[0] === '$') { continue; }
+
+        const isStart = (gameSource.json.start_mode === mode.name);
+        const node = {name: mode.name, label: mode.name, edgeArray:[], isStart:isStart};
+        if (isStart) { startNode = node; }
+        nodeArray.push(node);
+        nodeTable[mode.name] = node;
+    }
+
+    if (! startNode) {
+        setErrorStatus('No start mode specified.');
+        return undefined;
+    }
+
+    const setModeRegexp = /\b(set_mode|push_mode)\s*\(([^,_)]+)(?:.*)\)(?:\s*because\s*"([^"\n]*)")?/g;
+    const reset_gameRegexp = /\breset_game\s*\(.*\)(?:\s*because\s*"([^"\n]*)")?/g;
+
+    // Get edges for each node
+    for (const mode of gameSource.modes) {
+        const name = mode.name.replace(/^.*\/|\*/g, '');
+        // Skip system modes
+        if (name[0] === '$') { continue; }
+        const code = fileContents[mode.url];
+
+        const edgeArray = nodeTable[name].edgeArray;
+        for (let match = setModeRegexp.exec(code), lineNumber = 1, lastIndex = 0; 
+            match;
+            match = setModeRegexp.exec(code)) {
+            
+            // Count newlines between last match and current match so that we can assign a line number
+            lineNumber += (code.slice(lastIndex, match.index).match(/\n/g) || []).length;
+            lastIndex = match.index;
+
+            const to = nodeTable[match[2]];
+            if (! to) {
+                setErrorStatus(mode.url + ': set_mode to nonexistent mode ' + match[2]);
+                return undefined;
+            }
+            edgeArray.push({to: to, label: match[3], type: match[1], url: mode.url, lineNumber: lineNumber});
+        } // for each set_mode statement
+
+        // Don't bother using efficient line number 
+        for (let match = reset_gameRegexp.exec(code); match; match = reset_gameRegexp.exec(code)) {
+            edgeArray.push({to: startNode, label: match[1], type: 'reset_game', url: mode.url, lineNumber: code.substring(0, match.index).split('\n').length});
+        } // for each set_mode statement
+    } // for each mode
+
+    return nodeArray;
+}
+
+
+/* The dagre graph of the mode graph nodes in `nodeArray`, laid out, with a $START node that
+   has an edge to the start mode */
+function layoutModeGraph(nodeArray) {
+    // dagre API: https://github.com/dagrejs/graphlib/wiki/API-Reference#graph-api
+    const graph = new dagre.graphlib.Graph({directed:true, multigraph:true});
+    // https://github.com/dagrejs/dagre/wiki#configuring-the-layout
+    graph.setGraph({rankdir: 'TB', ranksep: 70});
+    graph.setDefaultEdgeLabel(function() { return {}; });
+
+    // Add the $START node
+    graph.setNode('$START', {
+        label: '$START',
+        width: MODE_GRAPH_NODE_WIDTH,
+        height: MODE_GRAPH_NODE_HEIGHT,
+        isStart: true
+    });
+
+    let edgeId = 0;
+    for (const node of nodeArray) {
+        // Make the play node a little larger than the others
+        const scale = (node.label === 'Play') ? 1.3 : 1.0;
+        graph.setNode(node.name,
+                      {label:    node.label,
+                       width:    scale * MODE_GRAPH_NODE_WIDTH,
+                       height:   scale * MODE_GRAPH_NODE_HEIGHT,
+                       isStart:  node.isStart,
+                       mode:     gameSource.modes.find(mode => mode.name === node.label)});
+
+        // Add edge from $START to the start mode
+        if (node.isStart) {
+            graph.setEdge('$START', node.name,
+                {label: '',
+                 width: 20,
+                 height: 10,
+                 labelpos: 'c'
+                }, 'edge' + edgeId);
+            ++edgeId;
+        }
+
+        for (const edge of node.edgeArray) {
+            graph.setEdge(node.name, edge.to.name,
+                          {label:     edge.label,
+                           width:     edge.label ? edge.label.length * 5 : 0,
+                           height:    10,
+                           labelpos:  'c',
+                           bidir:     (edge.type === 'push_mode'),
+                           url:       edge.url,
+                           lineNumber:edge.lineNumber
+                          }, 'edge' + edgeId);
+            ++edgeId;
+        }
+    }
+    
+    // Compute layout on the mode graph
+    dagre.layout(graph);
+    return graph;
+}
+
+
+/* If there are two edges that share a node which cross each other
+   when rendered, see if swapping their rendering endpoints eliminates
+   the crossing. This tends to occur because incoming edges always
+   go to the bottom of nodes and outgoing edges always go to the top. */
+function uncrossModeGraphEdges(graph) {
     graph.nodes().forEach(function(n) {
         const edges = graph.nodeEdges(n);
         edges.forEach(function(e1) {
@@ -376,50 +280,131 @@ function visualizeModes(modeEditor) {
             }); // edge2
         }); // edge1
     }); // nodes
+}
+
+
+/* Computes and stores the maximum X and Y distances from the center of mass,
+   and the maximum normalized Euclidean distance of all mode nodes.
+   Excludes the $START node from calculations. Results are stored on the nodeToHTMLColor function. */
+function computeGraphLayoutBounds(graph) {
+    // The start node is always gray and should not be included in the metrics
+    const modeNodes = graph.nodes().map(function (v) { return graph.node(v); }).filter(function (node) { return node.label !== '$START'; });
+
+    let centerX = 0, centerY = 0;
+    for (const node of modeNodes) {
+        centerX += node.x;
+        centerY += node.y;
+    }
+    centerX /= modeNodes.length;
+    centerY /= modeNodes.length;
+
+    // Max X and Y distances from the center of mass, at least 1 so that they can be denominators
+    let maxXDistance = 1, maxYDistance = 1;
+    for (const node of modeNodes) {
+        maxXDistance = Math.max(maxXDistance, Math.abs(node.x - centerX));
+        maxYDistance = Math.max(maxYDistance, Math.abs(node.y - centerY));
+    }
+
+    // Max normalized Euclidean distance, at least 1 so that it can be a denominator
+    let maxNormalizedDistance = 1;
+    for (const node of modeNodes) {
+        maxNormalizedDistance = Math.max(maxNormalizedDistance, Math.hypot((node.x - centerX) / maxXDistance, (node.y - centerY) / maxYDistance));
+    }
+
+    // Color order is the clockwise order of the nodes around the center of mass
+    const angle = function (node) { return Math.atan2(node.y - centerY, node.x - centerX); };
+    modeNodes.sort(function (a, b) { return angle(a) - angle(b); });
+    modeNodes.forEach(function (node, index) { node.colorOrder = index; });
+
+    // Store as properties on the nodeToHTMLColor function
+    nodeToHTMLColor.centerOfMass = {x: centerX, y: centerY};
+    nodeToHTMLColor.maxXDistance = maxXDistance;
+    nodeToHTMLColor.maxYDistance = maxYDistance;
+    nodeToHTMLColor.maxNormalizedDistance = maxNormalizedDistance;
+    nodeToHTMLColor.numNodes = modeNodes.length;
+}
+
+
+function nodeToHTMLColor(node) {
+    if (node.label === 'Play') {
+        // Force the Play node to white. It is almost always near
+        // the center of the graph and nearly white anyway, but
+        // this improves contrast.
+        return '#fff';
+    }
     
-    let i = 0;
-    graph.edges().forEach(function(e) {
-        const edge = graph.edge(e);
-        svg += `<g class="edge" id="${sourceLocationToModeGraphEdgeId(edge.url, edge.lineNumber)}"`;
-        if (edge.url) {
-            svg += ` onclick="editorGotoFileLine('${edge.url}', ${edge.lineNumber})"`;
-        }
-        svg += '>';
-        // Inherit color from the start node, or use gray for start edge
-        edge.color = (! edge.url) ? '#888' : nodeToHTMLColor(graph.node(e.v));
-        edge.endColor = nodeToHTMLColor(graph.node(e.w));
-        const points = edge.points;
-        
-        // Define arrow head
-        svg += `<defs>
+    if (node.label === '$START') {
+        // $START is a virtual node inserted for graph visualization
+        // that connects to the game's actual starting mode
+        return '#888';
+    }
+
+    // Compute hue based on node's clockwise ordering
+    const hue = (270 + 360 * node.colorOrder / nodeToHTMLColor.numNodes) % 360;
+
+    // Compute normalized distance from center of mass, using max(..., 1) inline
+    const dx = (node.x - nodeToHTMLColor.centerOfMass.x) / Math.max(nodeToHTMLColor.maxXDistance, 1);
+    const dy = (node.y - nodeToHTMLColor.centerOfMass.y) / Math.max(nodeToHTMLColor.maxYDistance, 1);
+    const distance = Math.hypot(dx, dy) / Math.max(nodeToHTMLColor.maxNormalizedDistance, 1);
+
+    // Compute saturation from distance
+    let saturation = distance * 0.5 + 0.1;
+    
+    // Decrease saturation for purple-blue colors
+    const purpleness = Math.pow(1 - Math.max(0, Math.min(1, Math.abs((hue - 290) / 60))), 1.5);
+    saturation *= (1 - 0.55 * purpleness);
+    
+    // Convert HSV to RGB using QRuntime function
+    const rgb = QRuntime.artist_hsv_to_rgb({
+        h: hue / 360,
+        s: saturation,
+        v: 1
+    });
+    
+    return `rgb(${Math.round(rgb.r * 255)}, ${Math.round(rgb.g * 255)}, ${Math.round(rgb.b * 255)})`;
+}
+
+
+/* The SVG group for edge `e` of the laid-out mode graph `graph`. `i` makes the IDs of its arrowheads and gradient unique. */
+function modeGraphEdgeSVG(graph, e, i) {
+    const edge = graph.edge(e);
+    let svg = `<g class="edge" id="${sourceLocationToModeGraphEdgeId(edge.url, edge.lineNumber)}"`;
+    if (edge.url) {
+        svg += ` onclick="editorGotoFileLine('${edge.url}', ${edge.lineNumber})"`;
+    }
+    svg += '>';
+    // Inherit color from the start node, or use gray for start edge
+    edge.color = (! edge.url) ? '#888' : nodeToHTMLColor(graph.node(e.v));
+    edge.endColor = nodeToHTMLColor(graph.node(e.w));
+    const points = edge.points;
+    
+    // Define arrow head
+    svg += `<defs>
     <marker id="arrowhead${i}" markerWidth="8" markerHeight="8" refX="7" refY="2" orient="auto" position="95%">
       <path d="M 0 0 L 0 4 L 6 2 z" fill="${edge.color}" />
     </marker>
   </defs>`;
 
-        // Browsers have weird svg-filter issues (that affect shadow
-        // rendering) with small objects in SVG, even if they have
-        // correct bounding boxes.  Compute our own bounds bounds for the curve
-        // to detect too-small boxes.
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        for (let i = 0; i < points.length; ++i) {
-            minX = Math.min(minX, points[i].x); minY = Math.min(minY, points[i].y);
-            maxX = Math.max(maxX, points[i].x); maxY = Math.max(maxY, points[i].y);
-        }
-        const tooSmall = Math.min(maxX - minX, maxY - minY) < 8;
-        
-        // Define bidirectional arrow
-        if (edge.bidir) {
-            // Set the x1,y1 and x2,y2 based on the path direction
-            const first = points[0], last = points[points.length - 1];
-            const x1 = (last.x > first.x) ? minX : maxX;
-            const y1 = (last.y > first.y) ? minY : maxY;
-            const x2 = (last.x > first.x) ? maxX : minX;
-            const y2 = (last.y > first.y) ? maxY : minY;
+    // Browsers have weird svg-filter issues (that affect shadow
+    // rendering) with small objects in SVG, even if they have
+    // correct bounding boxes.  Compute our own bounds bounds for the curve
+    // to detect too-small boxes.
+    const minX = Math.min(...points.map(function (p) { return p.x; })), maxX = Math.max(...points.map(function (p) { return p.x; }));
+    const minY = Math.min(...points.map(function (p) { return p.y; })), maxY = Math.max(...points.map(function (p) { return p.y; }));
+    const tooSmall = Math.min(maxX - minX, maxY - minY) < 8;
+    
+    // Define bidirectional arrow
+    if (edge.bidir) {
+        // Set the x1,y1 and x2,y2 based on the path direction
+        const first = points[0], last = points[points.length - 1];
+        const x1 = (last.x > first.x) ? minX : maxX;
+        const y1 = (last.y > first.y) ? minY : maxY;
+        const x2 = (last.x > first.x) ? maxX : minX;
+        const y2 = (last.y > first.y) ? maxY : minY;
 
-            // gradientUnits="userSpaceOnUse" is needed to support perfectly horizontal lines
-            // with zero vertical extent
-            svg += `<defs>
+        // gradientUnits="userSpaceOnUse" is needed to support perfectly horizontal lines
+        // with zero vertical extent
+        svg += `<defs>
     <marker id="endarrowhead${i}" markerWidth="8" markerHeight="8" refX="0" refY="2" orient="auto" position="5%">
       <path d="M 0 2 L 6 0 L 6 4 z" fill="${edge.endColor}" />
     </marker>
@@ -428,74 +413,70 @@ function visualizeModes(modeEditor) {
       <stop offset="100%" stop-color="${edge.color}"/>
     </linearGradient>
   </defs>`;
+    }
+
+    svg += `<path class="edgeLine" stroke="${edge.bidir ? 'url(#gradient' + i + ')' : edge.color}" marker-end="url(#arrowhead${i})" `;
+    if (tooSmall) {
+        svg += 'style="filter:none" ';
+    }
+
+    if (edge.bidir) {
+        svg += `marker-start="url(#endarrowhead${i}" `;
+    }
+
+    svg += `d="M ${points[0].x} ${points[0].y} ${modeGraphEdgePath(points)}"/>`;
+
+    if (edge.label) { svg += `<text class="edgeLabel" x="${edge.x}" y="${edge.y}" fill="${edge.color}">${escapeHTMLEntities(edge.label)}</text>`; }
+    return svg + '</g>';
+}
+
+
+/* The SVG path commands after the initial move-to for an edge through `points` */
+function modeGraphEdgePath(points) {
+    const N = points.length;
+    if (N === 2) {
+        // Line
+        return `L ${points[1].x} ${points[1].y}`;
+    } else if (N === 3) {
+        // Quadratic bezier
+        return `Q ${points[1].x} ${points[1].y}, ${points[2].x} ${points[2].y} `;           
+    } else if (N === 4) {
+        // Never observed to be generated by dagre
+        return `C ${points[1].x} ${points[1].y}, ${points[2].x} ${points[2].y}, ${points[3].x} ${points[3].y} `;
+    } else if (N >= 5) {
+        // Quadratic bezier with a line in the center. Yse a
+        // polyline for that central linear part in case something
+        // unexpected happened and there actually are intermediate
+        // nodes off the line.
+        let path = `Q ${points[1].x} ${points[1].y}, ${points[2].x} ${points[2].y} `;
+        for (let i = 3; i < N - 2; ++i) {
+            path += `L ${points[i].x} ${points[i].y} `;
         }
-
-        svg += `<path class="edgeLine" stroke="${edge.bidir ? 'url(#gradient' + i + ')' : edge.color}" marker-end="url(#arrowhead${i})" `;
-        if (tooSmall) {
-            svg += 'style="filter:none" ';
-        }
-
-        if (edge.bidir) {
-            svg += `marker-start="url(#endarrowhead${i}" `;
-        }
-
-        svg += `d="M ${points[0].x} ${points[0].y} `;
-
-        if (edge.points.length === 2) {
-            // Line
-            svg += `L ${points[1].x} ${points[1].y}`;
-        } else if (edge.points.length === 3) {
-            // Quadratic bezier
-            svg += `Q ${points[1].x} ${points[1].y}, ${points[2].x} ${points[2].y} `;           
-        } else if (edge.points.length === 4) {
-            // Never observed to be generated by dagre
-            svg += `C ${points[1].x} ${points[1].y}, ${points[2].x} ${points[2].y}, ${points[3].x} ${points[3].y} `;
-        } else if (edge.points.length >= 5) {
-            // Quadratic bezier with a line in the center. Yse a
-            // polyline for that central linear part in case something
-            // unexpected happened and there actually are intermediate
-            // nodes off the line.
-            const N = points.length;
-            svg += `Q ${points[1].x} ${points[1].y}, ${points[2].x} ${points[2].y} `;
-            for (let i = 3; i < N - 2; ++i) {
-                svg += `L ${points[i].x} ${points[i].y} `;
-            }
-            svg += `Q ${points[N - 2].x} ${points[N - 2].y}, ${points[N - 1].x} ${points[N - 1].y} `;
-        }
-
-        svg += '"/>';
-
-        if (edge.label) { svg += `<text class="edgeLabel" x="${edge.x}" y="${edge.y}" fill="${edge.color}">${escapeHTMLEntities(edge.label)}</text>`; }
-        svg += '</g>';
-
-        ++i;
-    });
+        return path + `Q ${points[N - 2].x} ${points[N - 2].y}, ${points[N - 1].x} ${points[N - 1].y} `;
+    }
+    return '';
+}
 
 
-    // Nodes on top of everything
-    graph.nodes().forEach(function(v) {
-        const node = graph.node(v);
-        // enlarge the nodes to account for rounded rect
-        node.width += 8; node.height += 8;
+/* The SVG group for mode graph node `node` */
+function modeGraphNodeSVG(node) {
+    // enlarge the nodes to account for rounded rect
+    node.width += 8; node.height += 8;
 
-        // Group elements comprising the visual node
-        svg += `<g class="node" id="${modeNameToModeGraphModeId(node.label)}">`;
+    // Group elements comprising the visual node
+    let svg = `<g class="node" id="${modeNameToModeGraphModeId(node.label)}">`;
 
-        if (node.label === '$START') {
-            // Simple gray circle for start node, sized to match node height
-            svg += `<circle cx="${node.x}" cy="${node.y}" r="${nodeHeight / 2}" fill="#888"/>`;
-        } else {
-            svg += `<rect x="${node.x - node.width / 2}" y="${node.y - node.height / 2}" width="${node.width}" height="${node.height}" rx="16" ry="16" fill="${nodeToHTMLColor(node)}" onclick="onProjectSelect(undefined, 'mode', gameSource.modes[${gameSource.modes.findIndex(mode => mode.name === node.mode.name)}]);"/>`;
+    if (node.label === '$START') {
+        // Simple gray circle for start node, sized to match node height
+        svg += `<circle cx="${node.x}" cy="${node.y}" r="${MODE_GRAPH_NODE_HEIGHT / 2}" fill="#888"/>`;
+    } else {
+        svg += `<rect x="${node.x - node.width / 2}" y="${node.y - node.height / 2}" width="${node.width}" height="${node.height}" rx="16" ry="16" fill="${nodeToHTMLColor(node)}" onclick="onProjectSelect(undefined, 'mode', gameSource.modes[${gameSource.modes.findIndex(mode => mode.name === node.mode.name)}]);"/>`;
 
-            // Ring for inner border
-            svg += `<rect class="border" x="${node.x - node.width / 2 + 2}" y="${node.y - node.height / 2 + 2}" width="${node.width - 4}" height="${node.height - 4}" fill="none" rx="14" ry="14" stroke="none"/>`;
-            svg += `<text class="nodeLabel" x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}">${node.label}</text>`;
-        }
-        svg += '</g>';
-    });
-
-    svg += '</svg>';
-    modeEditor.innerHTML = svg;
+        // Ring for inner border
+        svg += `<rect class="border" x="${node.x - node.width / 2 + 2}" y="${node.y - node.height / 2 + 2}" width="${node.width - 4}" height="${node.height - 4}" fill="none" rx="14" ry="14" stroke="none"/>`;
+        svg += `<text class="nodeLabel" x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}">${node.label}</text>`;
+    }
+    return svg + '</g>';
 }
 
 /* Callback from the runtime when $gameMode is changed.
@@ -505,6 +486,7 @@ function visualizeModes(modeEditor) {
    - line: the line of quadplay source that triggered the change
   */
 function $updateIDEModeGraph(mode, url, lineNumber, reason) {
+    void reason;
     // Remove highlight from all elements
     const modeGraph = document.querySelector('.modeGraph');
     if (modeGraph) {
@@ -517,22 +499,13 @@ function $updateIDEModeGraph(mode, url, lineNumber, reason) {
 
     const modeId = modeNameToModeGraphModeId(mode.$name);
     const currentModeNode = document.getElementById(modeId);
-    // May not exist if in a system menu
     if (currentModeNode) {
         currentModeNode.classList.add('highlight');
     }
 
-    // Highlight either the edge that triggered the mode change or the start edge.
-    // If we're in a systen menu, there may be no transition
-    const edgeId = sourceLocationToModeGraphEdgeId(url, lineNumber);
-    const lastEdge = document.getElementById(edgeId);
+    // Highlight the edge that triggered the mode change, which is the start edge when there is no url
+    const lastEdge = document.getElementById(sourceLocationToModeGraphEdgeId(url, lineNumber));
     if (lastEdge) {
         lastEdge.classList.add('highlight');
-    } else if (! url) {
-        // If no url, try to highlight the start edge
-        const startEdge = document.getElementById('mode_graph_edge_start');
-        if (startEdge) {
-            startEdge.classList.add('highlight');
-        }
     }
 }

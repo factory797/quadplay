@@ -17,7 +17,7 @@ function addToVCSLog(html) {
 function serverGitCommand(cmd, successFunction) {
     addToVCSLog(`<span class="terminalCommand">&gt; git ${cmd}</span>\n\n`);
     
-    LoadManager.fetchOne({}, gameURL.replace(/\/[^/]+\.game\.json$/, '/_git?' + encodeURI(cmd)), 'text', null, function (text) {
+    LoadManager.fetchOne({}, gameURL.replace(/\/[^/]+\.game\.json$/, '/_git?token=' + postToken + '&cmd=' + encodeURIComponent(cmd)), 'text', null, function (text) {
         // Parse the result
         const i = text.indexOf('\n');
         const code = parseInt(text.substring(0, i));
@@ -39,6 +39,8 @@ function serverGitCommand(cmd, successFunction) {
 function gitDoMergeAndCommit(mergeOptions, commitFileList) {
     // No conflict, ok to proceed
     serverGitCommand('merge ' + mergeOptions, function (text, code) {
+        void text;
+        void code;
         console.log('Reloading after git merge.');
         loadGameAndConfigureUI(window.gameURL, null, true);
 
@@ -64,6 +66,7 @@ function onGitSync() {
     
     let commitFileList = '';
     serverGitCommand('status --porcelain .', function (text, code) {
+        void code;
         text = text.trim();
         const fileArray = text.length === 0 ? [] : text.split('\n');
 
@@ -105,10 +108,14 @@ function onGitSync() {
 
         // Get changes from server
         serverGitCommand('fetch', function (text, code) {
+            void text;
+            void code;
             function doTestMerge() {                
                 if (! needTestMerge) {
                     // Directly merge. Since no files changed locally there is no chance of conflict.
                     serverGitCommand('merge', function (text, code) {
+                        void text;
+                        void code;
                         console.log('Reloading after git merge.');
                         loadGameAndConfigureUI(window.gameURL, null, true);
 
@@ -121,6 +128,7 @@ function onGitSync() {
                     // Files changed locally. Test the merge, backing it out immediately no matter what
                     addToVCSLog('<span class="terminalComment"># Check for merge conflict</span>\n');
                     serverGitCommand('merge --no-commit --no-ff', function (mergeText, code) {   
+                        void code;
                         // Do not reload; the files are potentially broken by a failed merge
 
                         // Parse text to understand if there is a merge conflict
@@ -130,6 +138,8 @@ function onGitSync() {
                             // Put everything back. Reset hard so that we restore the local files to the state
                             // they had before the merge.
                             serverGitCommand('merge --abort', function (text, code) {
+                                void text;
+                                void code;
                                 // Do not force a reload; the files are the same as they were pre-merge
 
                                 // Ask the user how they want to resolve the conflict
@@ -152,6 +162,8 @@ function onGitSync() {
                 function theRest() {
                     // Checkpoint the pre-merge state and then merge
                     serverGitCommand(`commit --untracked-files=no --quiet -m "Automated pre-merge commit" ${commitFileList}`, function (text, code) {
+                        void text;
+                        void code;
                         doTestMerge();
                     }); // commit
                 }
@@ -217,6 +229,8 @@ function onGitSendButton(noSend) {
 
 
     serverGitCommand(`commit --untracked-files=no -m "${message}" ${commitFileList}`, function (text, code) {
+        void text;
+        void code;
         if (noSend) {
             // Done 
             const closeButton = document.getElementById('gitCloseButton');

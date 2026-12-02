@@ -133,7 +133,7 @@ referee.pos += referee.vel
 if not puck or (‖puck.vel‖ > 0.01): lastPuckMoveTime = mode_frames
 
 if puck and mode_frames - lastPuckMoveTime > 60 * 15:
-   // The puck hasn't moved for 15 seconds. Something is
+   // The puck has been still for too long. Something is
    // clearly wrong. Reset by moving the puck with random velocity
    puck.vel = 0.5 random_direction2D()
 

@@ -60,7 +60,10 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
+# Python standard library
 import json, re, sys, argparse, functools
+from collections.abc import Callable
+from typing import Any
 
 if (sys.version_info[0] < 3) or (sys.version_info[0] == 3 and sys.version_info[1] < 1):
    raise Exception("workjson.py requires Python 3.1 or later")
@@ -70,13 +73,13 @@ _protection_block_start = 0xE010
 
 
 """ Returns the new string and a map """
-def _protect_quoted_strings(src):
+def _protect_quoted_strings(src: str) -> tuple[str, list[str]]:
     protection_map = []
 
     # Hide escaped quotes that would confuse the following regexp
     src = src.replace('\\"', _double_quote_protection)
 
-    def protect(match):
+    def protect(match: re.Match[str]) -> str:
         protection_map.append(match[1])
         return '"' +  chr(len(protection_map) - 1 + _protection_block_start) + '"'
    
@@ -87,7 +90,7 @@ def _protect_quoted_strings(src):
 
 
 
-def _unprotect_quoted_strings(s, protection_map):
+def _unprotect_quoted_strings(s: str, protection_map: list[str]) -> str:
     # Unprotect strings
     for i in range(0, len(protection_map)):
         s = s.replace(chr(_protection_block_start + i), protection_map[i], 1)
@@ -97,8 +100,10 @@ def _unprotect_quoted_strings(s, protection_map):
 
 
 
-def dumps(obj, skipkeys=False, ensure_ascii=True, allow_nan=True,
-          cls=None, indent=None, separators=None, default=None, sort_keys=False):
+def dumps(obj: Any, skipkeys: bool = False, ensure_ascii: bool = True, allow_nan: bool = True,
+          cls: type[json.JSONEncoder] | None = None, indent: int | str | None = None,
+          separators: tuple[str, str] | None = None, default: Callable[[Any], Any] | None = None,
+          sort_keys: bool = False) -> str:
    
     return json.dumps(obj, skipkeys=skipkeys, allow_nan=allow_nan, ensure_ascii=ensure_ascii,
                       separators=separators, default=default, sort_keys=sort_keys,
@@ -106,8 +111,10 @@ def dumps(obj, skipkeys=False, ensure_ascii=True, allow_nan=True,
 
 
 @functools.wraps(json.loads)
-def loads(text, cls=None, object_hook=None, parse_float=None, parse_int=None,
-          parse_constant=None, object_pairs_hook=None):
+def loads(text: str, cls: type[json.JSONDecoder] | None = None, object_hook: Callable[[dict], Any] | None = None,
+          parse_float: Callable[[str], Any] | None = None, parse_int: Callable[[str], Any] | None = None,
+          parse_constant: Callable[[str], Any] | None = None,
+          object_pairs_hook: Callable[[list[tuple[Any, Any]]], Any] | None = None) -> Any:
 
    text, map = _protect_quoted_strings(text)
 
@@ -118,14 +125,13 @@ def loads(text, cls=None, object_hook=None, parse_float=None, parse_int=None,
    text = re.sub(r"(^|[^\\])(``|'')", '""', text)
 
    # Convert multiline backquote strings to singleline
-   def backquote_replace(match):
+   def backquote_replace(match: re.Match[str]) -> str:
        return '"' + match[1].replace('\n', r'\n').replace(r'\`', '`').replace('"', r'\"') + '"'
     
    text = re.sub(r'`((?:\s|\S)*?[^\\])`', backquote_replace, text)
 
    # Convert single-quoted strings to double quoted
-   def singlequote_replace(match):
-       print(match[1])
+   def singlequote_replace(match: re.Match[str]) -> str:
        return '"' + match[1].replace('"', r'\"') + '"'
    text = re.sub(r"'(.*?[^\\])'", singlequote_replace, text)
 
@@ -133,7 +139,7 @@ def loads(text, cls=None, object_hook=None, parse_float=None, parse_int=None,
    text, map = _protect_quoted_strings(_unprotect_quoted_strings(text, map))
 
    # Remove multiline comments, preserving newlines
-   def comment_replace(match):
+   def comment_replace(match: re.Match[str]) -> str:
        return re.sub(r'[^\n]', '', match[0])
    
    text = re.sub(r'\/\*(.|\n)*\*\/', comment_replace, text)
@@ -149,7 +155,7 @@ def loads(text, cls=None, object_hook=None, parse_float=None, parse_int=None,
    text = re.sub(r'([\[:\s,])\+\s*(?=\.?\d)', r'\g<1>', text)
 
    # Hex constants
-   def hex_replace(match): return str(int(match[0], 16))
+   def hex_replace(match: re.Match[str]) -> str: return str(int(match[0], 16))
    text = re.sub(r'0x[\da-fA-F]{1,8}', hex_replace, text)
 
    # Numbers with leading '.'
@@ -169,15 +175,16 @@ def loads(text, cls=None, object_hook=None, parse_float=None, parse_int=None,
    # TODO: Pass other options
    return json.loads(text)
 
-loads.__doc__ = json.loads.__doc__ + """\n Argument s must be a string, unlike json.loads """
+# Python run with -OO strips docstrings, so json.loads.__doc__ is None
+loads.__doc__ = (json.loads.__doc__ or '') + """\n Argument s must be a string, unlike json.loads """
 
 @functools.wraps(json.load)
-def load(fp, *args, **kw):
+def load(fp: str, *args: Any, **kw: Any) -> Any:
     with open(fp, encoding="utf-8", errors="replace") as fi:
         return loads(fi.read(), *args, **kw)
 
 @functools.wraps(json.dump)
-def dump(fp, json, *args, **kw):
+def dump(fp: str, json: Any, *args: Any, **kw: Any):
     with open(fp, 'w', encoding='utf-8') as f:
         f.write(dumps(json, *args, **kw))
     

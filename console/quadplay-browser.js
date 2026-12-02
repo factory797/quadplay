@@ -18,6 +18,13 @@ const MAX_DEBUG_OUTPUT_LENGTH = 800;
 let spritesheetArray = [];
 let fontArray = [];
 
+/* Assigns new arrays. QRuntime keeps the previous arrays until the
+   next $set_texture call, so they are not cleared in place. */
+function resetGPUAssetArrays() {
+    spritesheetArray = [];
+    fontArray = [];
+}
+
 let runtime_cursor = 'crosshair';
 
 if (window.location.toString().startsWith("file://")) {
@@ -112,290 +119,272 @@ function setPadType(p, type) {
 }
 
 
-function device_control(cmd) {
-    switch (cmd) {
-    case "start_GIF_recording":     startGIFRecording(); break;
-    case "stop_GIF_recording":      stopGIFRecording(); break;
-    case "take_screenshot":         downloadScreenshot(); break;
-    case "take_label_image":        if (editableProject) { takeLabelImage(); } break;
-    case "start_preview_recording": if (editableProject) { startPreviewRecording(); } break;
-    case "set_debug_flag":
-        {
-            let value = (arguments[2] ? true : false);
-            switch (arguments[1]) {
-            case "entity_bounds":
-                QRuntime.$showEntityBoundsEnabled = document.getElementById('showEntityBoundsEnabled').checked = value;
-                break;
-            case "physics":
-                QRuntime.$showPhysicsEnabled = document.getElementById('showPhysicsEnabled').checked = value;
-                break;
-            case "debug_print":
-                QRuntime.$debugPrintEnabled = document.getElementById('debugPrintEnabled').checked = value;
-                break;
-            case "assert":
-                QRuntime.$assertEnabled = document.getElementById('assertEnabled').checked = value;
-                break;
-            case "debug_watch":
-                QRuntime.$debugWatchEnabled = document.getElementById('debugWatchEnabled').checked = value;
-                break;
-            default:
-                throw new Error('Unsupported flagname passed to device_control("setDebugFlag", flagname, value): "' + arguments[1] + '"');
-            }
-        }
-        break;
-        
-    case "get_debug_flag":
-        {
-            switch (arguments[1]) {
-            case "entity_bounds":
-                return QRuntime.$showEntityBoundsEnabled;
-                break;
-            case "physics":
-                return QRuntime.$showPhysicsEnabled;
-                break;
-            case "debug_print":
-                return QRuntime.$debugPrintEnabled;
-                break;
-            case "assert":
-                return QRuntime.$assertEnabled;
-                break;
-            case "debug_watch":
-                return QRuntime.$debugWatchEnabled;
-                break;
-            default:
-                throw new Error('Unsupported flagname passed to device_control("get_debug_flag", flagname): "' + arguments[1] + '"');
-            }
-        }
-        break;
-        
-    case "get_analog_axes":
-        {
-            const player = clamp(parseInt(arguments[1] || 0), 0, 3);
-            const stick = clamp(parseInt(arguments[2] || 0), 0, 1);
-            const pad = QRuntime.gamepad_array[player];
-            return Object.freeze({x: pad.$analog[2 * stick] * QRuntime.$scaleX, y: pad.$analog[2 * stick + 1] * QRuntime.$scaleY});
-            break;
-        }
-    
-    case "get_analog_triggers":
-        {
-            const player = clamp(parseInt(arguments[1] || 0), 0, 3);
-            const pad = QRuntime.gamepad_array[player];
-            return Object.freeze([pad.$analog[4], pad.$analog[5]]);
-            break;
-        }
+/* The QRuntime property of each debug flag name of device_control */
+const DEVICE_CONTROL_DEBUG_FLAG_TABLE = Object.freeze({
+    entity_bounds: '$showEntityBoundsEnabled',
+    physics:       '$showPhysicsEnabled',
+    debug_print:   '$debugPrintEnabled',
+    assert:        '$assertEnabled',
+    debug_watch:   '$debugWatchEnabled'
+});
 
-    case "rumble":
-        {
-            const player = clamp(parseInt(arguments[1] || 0), 0, 3);
-            const frames = arguments[2] === undefined ? 10 : Math.max(parseInt(arguments[2] || 0), 0);
-            const strength = arguments[3] === undefined ? 1 : Math.max(Math.min(parseFloat(arguments[3] || 0), 1), 0);
-            QRuntime.gamepad_array[player].$rumble(frames, strength);
-            return;
-            break;
-        }
 
-    case "set_mouse_cursor":
-        {
-            runtime_cursor = QRuntime.unparse(arguments[1]).replace(/[^_a-z]/g, '');
-            emulatorScreen.style.cursor = overlayScreen.style.cursor = runtime_cursor;
-            break;
-        }
-        
-    case "set_mouse_lock":
-        // The state will be remembered and applied by pause and play buttons
-        usePointerLock = arguments[1] !== false;
-        if (usePointerLock) {
-            maybeGrabPointerLock();
-        } else {
-            releasePointerLock();
-        }
-        break;
-        
-    case "get_mouse_state":
-        {
-            const mask = mouse.buttons;
-            const xy = Object.freeze({
-                x: (mouse.screen_x - QRuntime.$offsetX) / QRuntime.$scaleX,
-                y: (mouse.screen_y - QRuntime.$offsetY) / QRuntime.$scaleY});
-
-            const dxy = Object.freeze({
-                x: ((mouse.movement_x === undefined) ? (mouse.screen_x - mouse.screen_x_prev) : mouse.movement_x) * QRuntime.$scaleX,
-                y: ((mouse.movement_y === undefined) ? (mouse.screen_y - mouse.screen_y_prev) : mouse.movement_y) * QRuntime.$scaleY});
-
-            const wheel = Object.freeze({
-                x: mouse.wheel_dx * QRuntime.$scaleX,
-                y: mouse.wheel_dy * QRuntime.$scaleY});
-
-            return Object.freeze({
-                x: xy.x,
-                y: xy.y,
-                dx: dxy.x,
-                dy: dxy.y,
-                xy: xy,
-                dxy: dxy,
-                wheel: wheel,
-                lock: usePointerLock,
-                cursor: overlayScreen.style.cursor,
-                button_array: Object.freeze([
-                    (mask & 1),
-                    (mask & 2) >> 1,
-                    (mask & 4) >> 2,
-                    (mask & 8) >> 3,
-                    (mask & 16) >> 4,
-                    (mask & 32) >> 5])});
-            break;
-        }
-
-    case "set_pad_type":
-        {
-            const i = arguments[1];
-            const type = arguments[2];
-            setPadType(i, type);
-            break;
-        }
-
-    case "multitouch":
-        {
-            const xGetter = {
-                enumerable: true,
-                get: function () {
-                    return (this.screen_x - QRuntime.$offsetX) / QRuntime.$scaleX;
-                }
-            };
-            
-            const yGetter = {
-                enumerable: true,
-                get: function () {
-                    return (this.screen_y - QRuntime.$offsetY) / QRuntime.$scaleY;
-                }
-            };
-        
-            const xyGetter = {
-                enumerable: true,
-                get: function () {
-                    return {x: this.x, y: this.y}
-                }
-            };
-            
-
-            const array = [];
-            for (const k in activeTouchTracker) {
-                const tracker = activeTouchTracker[k];
-                if (tracker.screen_x == undefined) { continue; }
-            
-                const touch = {id: tracker.identifier,
-                               screen_x: tracker.screen_x, screen_y: tracker.screen_y,
-                               screen_xy: Object.freeze({x: tracker.screen_x, y: tracker.screen_y})};
-
-                Object.defineProperty(touch, 'x', xGetter);
-                Object.defineProperty(touch, 'y', yGetter);
-                Object.defineProperty(touch, 'xy', xyGetter);
-
-                array.push(Object.freeze(touch));
-            }
-            
-            return array;
-            break;
-        }
-        
-    case "console.dir":
-        console.dir(...Array.prototype.slice.call(arguments, 1));
-        break;
-
-    case "save":
-        if (useIDE && isQuadserver) {
-            const filename = arguments[1];
-            const value = arguments[2];
-            const callback = arguments[3];
-            if (typeof filename === 'string' && filename.indexOf('/') === -1 && filename.indexOf('\\') === -1 && filename.endsWith('.json')) {
-                try {
-                    const jsonString = WorkJSON.stringify(value);
-                    serverWriteFile(makeURLRelativeToGame(filename), 'utf8', jsonString, callback ? function() { callback(value, filename); } : undefined);
-                } catch (e) {
-                    // Fail silently
-                    console.log(e);
-                }
-            }
-        }
-        break;
-
-    case "load":
-        if (useIDE && isQuadserver) {
-            const filename = arguments[1];
-            const callback = arguments[2];
-            if (typeof filename === 'string' && filename.indexOf('/') === -1 && filename.indexOf('\\') === -1 && filename.endsWith('.json') && callback) {
-                LoadManager.fetchOne({forceReload: true}, makeURLRelativeToGame(filename), 'json', null, function (json) {
-                    try {
-                        callback(json, filename);
-                    } catch (e) {
-                        // Fail silently
-                        console.log(e);
-                    }
-                });
-            } // if legal filename
-        }
-        break;
-
-    case "get_display":
-        {
-            const emulator_screen = document.getElementById('screen');
-            const emulator_bounds = emulator_screen.getBoundingClientRect();
-            const toolbar_height = Math.ceil(document.getElementById('header').getBoundingClientRect().height);
-
-            return Object.freeze({
-                // Largest in OS-defined HiDPI pixels the largest the emulator
-                // could be with fullscreen if not showing the mobile touch gamepad controls. 
-                // This is the display client rect minus the quadplay
-                // toolbar size.
-                max_size: Object.freeze({x: window.screen.availWidth, y: window.screen.availHeight - toolbar_height}),
-
-                // Largest in OS-defined HiDPI pixels the emulator screen can be without fullscreen mode
-                // if not showing the mobile touch gamepad controls, as constrained by the browser
-                // window or an iframe if embedded. This is the window client rect minus the quadplay
-                // toolbar size.
-                window_size: getAvailableEmulatorScreenSize(),
-                
-                // The emulator's current screen in OS-defined HiDPI pixels.
-                quadplay_size: Object.freeze({x: Math.floor(emulator_bounds.width), y: Math.floor(emulator_bounds.height)}),
-
-                // CSS scaling factor. Not the physical to HiDPI pixel ratio
-                // device_pixel_ratio: window.devicePixelRatio,
-
-                // The display's orientation relative to its preferred orientation. 
-                // For a phone, this is 0 when it is in 
-                // primary portrait mode and changes clockwise with rotation. For a regular desktop monitor with landscape 
-                // orientation, this is 0 always.
-                orientation_angle_degrees: window.screen.orientation.angle,
-
-                // Is the emulator currently in fullscreen mode
-                fullscreen: document.fullscreenElement !== null
-            });
-            break;
-        }
-
-    case "enable_feature":
-        {
-            switch (arguments[1]) {
-            case '768x448,private_views':
-                QRuntime.$feature_768x448 = true;
-                break;
-                
-            case 'steinbach':
-            case 'custom_screen_size':
-                QRuntime.$feature_custom_resolution = true;
-                break;
-                
-            default:
-                throw new Error('Unknown feature to device_control("enable_feature", feature): "' + arguments[1] + '"');
-            }
-            break;
-        } // enable_feature
-
-    default:
-        throw new Error('Unknown argument to device_control(): "' + arguments[0] + '"');
-        break;
+/* The QRuntime property of debug flag `name`. The IDE checkbox ID is the property without the `$`. */
+function deviceControlDebugFlagProperty(cmd, name) {
+    if (! Object.hasOwn(DEVICE_CONTROL_DEBUG_FLAG_TABLE, name)) {
+        throw new Error('Unsupported flagname passed to device_control("' + cmd + '", flagname): "' + name + '"');
     }
+    return DEVICE_CONTROL_DEBUG_FLAG_TABLE[name];
+}
+
+
+function deviceControlSetDebugFlag(args) {
+    const property = deviceControlDebugFlagProperty('set_debug_flag', args[1]);
+    QRuntime[property] = document.getElementById(property.substring(1)).checked = Boolean(args[2]);
+}
+
+
+function deviceControlGetDebugFlag(args) {
+    return QRuntime[deviceControlDebugFlagProperty('get_debug_flag', args[1])];
+}
+
+
+/* The gamepad of the player index in args[1], clamped to 0-3 */
+function deviceControlGamepad(args) {
+    return QRuntime.gamepad_array[clamp(parseInt(args[1] || 0), 0, 3)];
+}
+
+
+function deviceControlGetAnalogAxes(args) {
+    const stick = clamp(parseInt(args[2] || 0), 0, 1);
+    const pad = deviceControlGamepad(args);
+    return Object.freeze({x: pad.$analog[2 * stick] * QRuntime.$scaleX, y: pad.$analog[2 * stick + 1] * QRuntime.$scaleY});
+}
+
+
+function deviceControlGetAnalogTriggers(args) {
+    const pad = deviceControlGamepad(args);
+    return Object.freeze([pad.$analog[4], pad.$analog[5]]);
+}
+
+
+function deviceControlRumble(args) {
+    const frames = args[2] === undefined ? 10 : Math.max(parseInt(args[2] || 0), 0);
+    const strength = args[3] === undefined ? 1 : Math.max(Math.min(parseFloat(args[3] || 0), 1), 0);
+    deviceControlGamepad(args).$rumble(frames, strength);
+}
+
+
+function deviceControlSetMouseCursor(args) {
+    runtime_cursor = QRuntime.unparse(args[1]).replace(/[^_a-z]/g, '');
+    emulatorScreen.style.cursor = overlayScreen.style.cursor = runtime_cursor;
+}
+
+
+function deviceControlSetMouseLock(args) {
+    // The state will be remembered and applied by pause and play buttons
+    usePointerLock = args[1] !== false;
+    if (usePointerLock) {
+        maybeGrabPointerLock();
+    } else {
+        releasePointerLock();
+    }
+}
+
+
+function deviceControlGetMouseState() {
+    const mask = mouse.buttons;
+    const xy = Object.freeze({
+        x: (mouse.screen_x - QRuntime.$offsetX) / QRuntime.$scaleX,
+        y: (mouse.screen_y - QRuntime.$offsetY) / QRuntime.$scaleY});
+
+    const dxy = Object.freeze({
+        x: ((mouse.movement_x === undefined) ? (mouse.screen_x - mouse.screen_x_prev) : mouse.movement_x) * QRuntime.$scaleX,
+        y: ((mouse.movement_y === undefined) ? (mouse.screen_y - mouse.screen_y_prev) : mouse.movement_y) * QRuntime.$scaleY});
+
+    const wheel = Object.freeze({
+        x: mouse.wheel_dx * QRuntime.$scaleX,
+        y: mouse.wheel_dy * QRuntime.$scaleY});
+
+    return Object.freeze({
+        x: xy.x,
+        y: xy.y,
+        dx: dxy.x,
+        dy: dxy.y,
+        xy: xy,
+        dxy: dxy,
+        wheel: wheel,
+        lock: usePointerLock,
+        cursor: overlayScreen.style.cursor,
+        button_array: Object.freeze([
+            (mask & 1),
+            (mask & 2) >> 1,
+            (mask & 4) >> 2,
+            (mask & 8) >> 3,
+            (mask & 16) >> 4,
+            (mask & 32) >> 5])});
+}
+
+
+function deviceControlMultitouch() {
+    const xGetter = {
+        enumerable: true,
+        get: function () {
+            return (this.screen_x - QRuntime.$offsetX) / QRuntime.$scaleX;
+        }
+    };
+    
+    const yGetter = {
+        enumerable: true,
+        get: function () {
+            return (this.screen_y - QRuntime.$offsetY) / QRuntime.$scaleY;
+        }
+    };
+
+    const xyGetter = {
+        enumerable: true,
+        get: function () {
+            return {x: this.x, y: this.y}
+        }
+    };
+
+    const array = [];
+    for (const k in activeTouchTracker) {
+        const tracker = activeTouchTracker[k];
+        if (tracker.screen_x === undefined) { continue; }
+    
+        const touch = {id: tracker.identifier,
+                       screen_x: tracker.screen_x, screen_y: tracker.screen_y,
+                       screen_xy: Object.freeze({x: tracker.screen_x, y: tracker.screen_y})};
+
+        Object.defineProperty(touch, 'x', xGetter);
+        Object.defineProperty(touch, 'y', yGetter);
+        Object.defineProperty(touch, 'xy', xyGetter);
+
+        array.push(Object.freeze(touch));
+    }
+    
+    return array;
+}
+
+
+/* True when `filename` is a .json file name with no directory */
+function isDeviceControlJSONFilename(filename) {
+    return typeof filename === 'string' && filename.indexOf('/') === -1 && filename.indexOf('\\') === -1 && filename.endsWith('.json');
+}
+
+
+function deviceControlSave(args) {
+    const [, filename, value, callback] = args;
+    if (! useIDE || ! isQuadserver || ! isDeviceControlJSONFilename(filename)) { return; }
+    try {
+        const jsonString = WorkJSON.stringify(value);
+        serverWriteFile(makeURLRelativeToGame(filename), 'utf8', jsonString, callback ? function() { callback(value, filename); } : undefined);
+    } catch (e) {
+        // Fail silently
+        console.log(e);
+    }
+}
+
+
+function deviceControlLoad(args) {
+    const [, filename, callback] = args;
+    if (! useIDE || ! isQuadserver || ! isDeviceControlJSONFilename(filename) || ! callback) { return; }
+    LoadManager.fetchOne({forceReload: true}, makeURLRelativeToGame(filename), 'json', null, function (json) {
+        try {
+            callback(json, filename);
+        } catch (e) {
+            // Fail silently
+            console.log(e);
+        }
+    });
+}
+
+
+function deviceControlEnableFeature(args) {
+    switch (args[1]) {
+    case '768x448,private_views':
+        QRuntime.$feature_768x448 = true;
+        break;
+        
+    case 'steinbach':
+    case 'custom_screen_size':
+        QRuntime.$feature_custom_resolution = true;
+        break;
+        
+    default:
+        throw new Error('Unknown feature to device_control("enable_feature", feature): "' + args[1] + '"');
+    }
+}
+
+
+/* device_control commands. Each handler receives the arguments of device_control and
+   returns the result of the command. */
+const DEVICE_CONTROL_TABLE = Object.freeze({
+    start_GIF_recording:     function () { startGIFRecording(); },
+    stop_GIF_recording:      function () { stopGIFRecording(); },
+    take_screenshot:         function () { downloadScreenshot(); },
+    take_label_image:        function () { if (editableProject) { takeLabelImage(); } },
+    start_preview_recording: function () { if (editableProject) { startPreviewRecording(); } },
+    set_debug_flag:          deviceControlSetDebugFlag,
+    get_debug_flag:          deviceControlGetDebugFlag,
+    get_analog_axes:         deviceControlGetAnalogAxes,
+    get_analog_triggers:     deviceControlGetAnalogTriggers,
+    rumble:                  deviceControlRumble,
+    set_mouse_cursor:        deviceControlSetMouseCursor,
+    set_mouse_lock:          deviceControlSetMouseLock,
+    get_mouse_state:         deviceControlGetMouseState,
+    set_pad_type:            function (args) { setPadType(args[1], args[2]); },
+    multitouch:              deviceControlMultitouch,
+    'console.dir':           function (args) { console.dir(...args.slice(1)); },
+    save:                    deviceControlSave,
+    load:                    deviceControlLoad,
+    get_display:             deviceControlGetDisplay,
+    enable_feature:          deviceControlEnableFeature
+});
+
+
+function device_control(cmd) {
+    if (! Object.hasOwn(DEVICE_CONTROL_TABLE, cmd)) {
+        throw new Error('Unknown argument to device_control(): "' + cmd + '"');
+    }
+    return DEVICE_CONTROL_TABLE[cmd](Array.prototype.slice.call(arguments));
+}
+
+
+function deviceControlGetDisplay() {
+    const emulator_screen = document.getElementById('screen');
+    const emulator_bounds = emulator_screen.getBoundingClientRect();
+    const toolbar_height = Math.ceil(document.getElementById('header').getBoundingClientRect().height);
+
+    return Object.freeze({
+        // Largest in OS-defined HiDPI pixels the largest the emulator
+        // could be with fullscreen if not showing the mobile touch gamepad controls. 
+        // This is the display client rect minus the quadplay
+        // toolbar size.
+        max_size: Object.freeze({x: window.screen.availWidth, y: window.screen.availHeight - toolbar_height}),
+
+        // Largest in OS-defined HiDPI pixels the emulator screen can be without fullscreen mode
+        // if not showing the mobile touch gamepad controls, as constrained by the browser
+        // window or an iframe if embedded. This is the window client rect minus the quadplay
+        // toolbar size.
+        window_size: getAvailableEmulatorScreenSize(),
+        
+        // The emulator's current screen in OS-defined HiDPI pixels.
+        quadplay_size: Object.freeze({x: Math.floor(emulator_bounds.width), y: Math.floor(emulator_bounds.height)}),
+
+        // CSS scaling factor. Not the physical to HiDPI pixel ratio
+        // device_pixel_ratio: window.devicePixelRatio,
+
+        // The display's orientation relative to its preferred orientation. 
+        // For a phone, this is 0 when it is in 
+        // primary portrait mode and changes clockwise with rotation. For a regular desktop monitor with landscape 
+        // orientation, this is 0 always.
+        orientation_angle_degrees: window.screen.orientation.angle,
+
+        // Is the emulator currently in fullscreen mode
+        fullscreen: document.fullscreenElement !== null
+    });
 }
 
 
@@ -529,6 +518,64 @@ function startPreviewRecording() {
 }
 
 
+/* Copy `rows` rows of `width` pixels from (srcX, srcY) of the screen to (dstX, dstY) of the preview */
+function copyPreviewRows(srcX, srcY, dstX, dstY, width, rows) {
+    for (let y = 0; y < rows; ++y) {
+        const src = (y + srcY) * SCREEN_WIDTH + srcX;
+        previewRecording.set(updateImageData32.subarray(src, src + width), dstX + (dstY + y) * 192 * PREVIEW_FRAMES_X);
+    }
+}
+
+
+/* Average the 384x224 screen down to 192x112 at (targetX, targetY) of the preview */
+function downsamplePreviewFrame(targetX, targetY) {
+    for (let y = 0; y < 112; ++y) {
+        let dstOffset = (y + targetY) * 192 * PREVIEW_FRAMES_X + targetX;
+        for (let x = 0; x < 192; ++dstOffset, ++x) {
+            // Average four pixels.
+            let r = 0, g = 0, b = 0;
+
+            for (let dy = 0; dy <= 1; ++dy) {
+                for (let dx = 0; dx <= 1; ++dx) {
+                    const src = updateImageData32[(x * 2 + dx) + (y * 2 + dy) * 384];
+                    r += (src >>> 16) & 0xff;
+                    g += (src >>> 8) & 0xff;
+                    b += src & 0xff;
+                } // dx
+            } // dy
+
+            // Divide each by 4 and store
+            previewRecording[dstOffset] = (((r >> 2) & 0xff) << 16) + (((g >> 2) & 0xff) << 8) + ((b >> 2) & 0xff);
+        } // x
+    } // y
+}
+
+
+/* Reduce the preview to 4:4:4 with opaque alpha and download it as preview.png */
+function finishPreviewRecording() {
+    for (let i = 0; i < previewRecording.length; ++i) {
+        const c = previewRecording[i];
+        const r = (c >>> 20) & 0xf;
+        const g = (c >>> 12) & 0xf;
+        const b = (c >>> 4)  & 0xf;
+        previewRecording[i] = 0xff000000 | (r << 20) | (r << 16) | (g << 12) | (g << 8) | (b << 4) | b;
+    }
+    
+    // Copy over data to a canvas
+    const img = document.createElement('canvas');
+    img.width = 192 * PREVIEW_FRAMES_X; img.height = 112 * PREVIEW_FRAMES_Y;
+    const imgCTX = img.getContext('2d', {willReadFrequently: true});
+    const data = imgCTX.createImageData(img.width, img.height);
+    new Uint32Array(data.data.buffer).set(previewRecording);
+    imgCTX.putImageData(data, 0, 0);
+
+    download(img.toDataURL(), 'preview.png');
+    previewRecordingFrame = 0;
+    previewRecording = null;
+}
+
+
+/* Add the current screen as the next 192x112 frame of the preview */
 function processPreviewRecording() {
     const targetX = (previewRecordingFrame % PREVIEW_FRAMES_X) * 192;
     const targetY = Math.floor(previewRecordingFrame / PREVIEW_FRAMES_X) * 112;
@@ -536,46 +583,19 @@ function processPreviewRecording() {
     // Process differently depending on the screen resolution
     if (SCREEN_WIDTH === 384 && SCREEN_HEIGHT === 224) {
         // Full resolution. Average pixels down to half resolution
-        for (let y = 0; y < 112; ++y) {
-            let dstOffset = (y + targetY) * 192 * PREVIEW_FRAMES_X + targetX;
-            for (let x = 0; x < 192; ++dstOffset, ++x) {
-                // Average four pixels.
-                let r = 0, g = 0, b = 0;
-
-                for (let dy = 0; dy <= 1; ++dy) {
-                    for (let dx = 0; dx <= 1; ++dx) {
-                        const src = updateImageData32[(x * 2 + dx) + (y * 2 + dy) * 384];
-                        r += (src >>> 16) & 0xff;
-                        g += (src >>> 8) & 0xff;
-                        b += src & 0xff;
-                    } // dx
-                } // dy
-
-                // Divide each by 4 and store
-                previewRecording[dstOffset] = (((r >> 2) & 0xff) << 16) + (((g >> 2) & 0xff) << 8) + ((b >> 2) & 0xff);
-            } // x
-        } // y
+        downsamplePreviewFrame(targetX, targetY);
     } else if (SCREEN_WIDTH === 320 && SCREEN_HEIGHT === 180) {
         // Crop
-        for (let y = 0; y < 112; ++y) {
-            const offset = (y + 22) * 320 + 64;
-            previewRecording.set(updateImageData32.slice(offset, offset + 192, targetX + (targetY + y) * 192 * PREVIEW_FRAMES_X));
-        }
+        copyPreviewRows(64, 22, targetX, targetY, 192, 112);
     } else if (SCREEN_WIDTH === 192 && SCREEN_HEIGHT === 112) {
         // Half-resolution. Copy lines directly
-        for (let y = 0; y < 112; ++y) {
-            previewRecording.set(updateImageData32.slice(y * 192, (y + 1) * 192), targetX + (targetY + y) * 192 * PREVIEW_FRAMES_X);
-        }
+        copyPreviewRows(0, 0, targetX, targetY, 192, 112);
     } else if (SCREEN_WIDTH === 128 && SCREEN_HEIGHT === 128) {
-        // 128x128. Crop
-        for (let y = 0; y < 112; ++y) {
-            previewRecording.set(updateImageData32.slice((y + 8) * 128, (y + 9) * 128), (targetX + 32) + (targetY + y) * 192 * PREVIEW_FRAMES_X);
-        }
-    } else if (SCREEN_WIDTH === 128 && SCREEN_HEIGHT === 128) {
-        // 64x64. Copy
-        for (let y = 0; y < 64; ++y) {
-            previewRecording.set(updateImageData32.slice(y * 64, (y + 1) * 64), (targetX + 64) + (targetY + y + 64) * 192 * PREVIEW_FRAMES_X);
-        }
+        // Crop vertically and center horizontally
+        copyPreviewRows(0, 8, targetX + 32, targetY, 128, 112);
+    } else if (SCREEN_WIDTH === 64 && SCREEN_HEIGHT === 64) {
+        // Center
+        copyPreviewRows(0, 0, targetX + 64, targetY + 24, 64, 64);
     } else {
         alert('Preview recording not supported at this resolution');
         throw new Error('Preview recording not supported at this resolution');
@@ -583,28 +603,7 @@ function processPreviewRecording() {
     
     ++previewRecordingFrame;
     if (previewRecordingFrame >= PREVIEW_FRAMES_X * PREVIEW_FRAMES_Y) {
-        // Set the alpha channel and reduce to 4:4:4
-        for (let i = 0; i < previewRecording.length; ++i) {
-            const c = previewRecording[i];
-            const r = (c >>> 20) & 0xf;
-            const g = (c >>> 12) & 0xf;
-            const b = (c >>> 4)  & 0xf;
-            previewRecording[i] = 0xff000000 | (r << 20) | (r << 16) | (g << 12) | (g << 8) | (b << 4) | b;
-        }
-        
-        // Copy over data to a canvas
-        const img = document.createElement('canvas');
-        img.width = 192 * PREVIEW_FRAMES_X; img.height = 112 * PREVIEW_FRAMES_Y;
-        const imgCTX = img.getContext('2d', {willReadFrequently: true});
-        const data = imgCTX.createImageData(img.width, img.height);
-        new Uint32Array(data.data.buffer).set(previewRecording);
-        imgCTX.putImageData(data, 0, 0);
-
-        // Display the result
-        // Download the result
-        download(img.toDataURL(), 'preview.png');
-        previewRecordingFrame = 0;
-        previewRecording = null;
+        finishPreviewRecording();
     }
 }
 
@@ -829,7 +828,7 @@ const keyMapTable = {
 };
 
 
-let prevRealGamepadState = [];
+const prevRealGamepadState = [];
 
 // Maps names of gamepads to arrays for mapping standard buttons
 // to that gamepad's buttons. gamepadButtonRemap[canonicalButton] = actualButton (what
@@ -927,7 +926,7 @@ function getIdealGamepads() {
             
             // Stick axes
             for (let a = 0; a < 4; ++a) {
-                let axis = pad.axes[axisRemap[a]] * axisInvert[a];
+                const axis = pad.axes[axisRemap[a]] * axisInvert[a];
                 mypad.axes[a] = (Math.abs(axis) > deadZone) ? Math.sign(axis) : 0;
                 mypad.analogAxes[a] = axis;
             }
@@ -1003,7 +1002,7 @@ function getIdealGamepads() {
     return gamepadArray;
 }
 
-let emulatorButtonState = {};
+const emulatorButtonState = {};
 
 
 // Allows HTML, forces the system style
@@ -1285,7 +1284,7 @@ function updateInput() {
         ++QRuntime.touch.a;
     }
     
-    const axes = 'xy', AXES = 'XY', buttons = 'abcdefpq';
+    const axes = 'xy', buttons = 'abcdefpq';
 
     // HTML gamepad indices of corresponding elements of the buttons array
     // A, B, C, D, E, F, _P, Q
@@ -1331,8 +1330,6 @@ function updateInput() {
             for (let b = 0; b < buttons.length; ++b) {
                 const button = buttons[b];
                 const prefix = button === 'p' ? '$' : '';
-                const BUT = prefix + button;
-                
                 const oldv = pad[prefix + button];
                 const newv = latest[prefix + button];
 
@@ -1362,7 +1359,7 @@ function updateInput() {
             pad.prompt = Object.freeze(Object.assign({'##' : '' + (player + 1)}, controlSchemeTable[pad.type]));
             pad.$rumble = function (frames, strength) {
                 // Find this gamepad
-                for (let gamepad of getGamepads()) {
+                for (const gamepad of getGamepads()) {
                     if (gamepad.id === pad.$id) {
                         const milliseconds = Math.ceil(frames * 1000 / 60);
                         if (gamepad.vibrationActuator) {
@@ -1372,7 +1369,7 @@ function updateInput() {
                                 weakMagnitude: strength,
                                 strongMagnitude: strength};
                             gamepad.vibrationActuator.playEffect('dual-rumble', args);
-                        } else if (gamepad.hapticActuators && gamepad.hapticActuators[0]?.pulse) {
+                        } else if (gamepad.hapticActuators && (gamepad.hapticActuators.length > 0) && gamepad.hapticActuators[0].pulse) {
                             gamepad.hapticActuators[0].pulse(strength, milliseconds);
                         }
                         return;
@@ -1384,7 +1381,7 @@ function updateInput() {
             pad.$id = isMobile ? 'mobile' : '';
             pad.type = defaultControlType(player);
             pad.prompt = Object.freeze(Object.assign({'##' : '' + (player + 1)}, controlSchemeTable[pad.type]));
-            pad.$rumble = function (frames) {};
+            pad.$rumble = function (frames) { void frames; };
         }
 
         // Analog sticks and triggers for device_control() access
@@ -1422,15 +1419,14 @@ function updateInput() {
                 pad['$' + axis + axis] = pad['$' + axis + axis] || realGamepad.axes[a];
             }
 
-            if (gameSource.json.dual_dpad && (player === 1) && gamepadArray[gamepadOrderMap[0]]) {
-                const otherPad = gamepadArray[gamepadOrderMap[0]];
+            if (gameSource.json.dual_dpad && altRealGamepad && altPrevRealGamepad) {
                 // Alias controller[0] right stick (axes 2 + 3)
-                // to controller[1] d-pad (axes 0 + 1) for "dual stick" controls                
-                if (otherPad.axes[a + 2] !== 0) {
-                    pad['$' + axis] = pad['$' + axis] || otherPad.axes[a + 2];
+                // to controller[1] d-pad (axes 0 + 1) for "dual stick" controls
+                if (altRealGamepad.axes[a + 2] !== 0) {
+                    pad['$' + axis] = pad['$' + axis] || altRealGamepad.axes[a + 2];
                 }
-                if (otherPad.axes[a + 2] !== otherPad.axes[a + 2]) {
-                    pad['$' + axis + axis] = pad['$' + axis + axis] || otherPad.axes[a + 2];
+                if (altRealGamepad.axes[a + 2] !== altPrevRealGamepad.axes[a + 2]) {
+                    pad['$' + axis + axis] = pad['$' + axis + axis] || altRealGamepad.axes[a + 2];
                 }
             } // dual-stick
 

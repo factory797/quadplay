@@ -1,10 +1,3 @@
-/// <reference path="node_api.js" />
-/// <reference path="browser_globals.js" />
-/// <reference path="../../console/WorkJSON.js" />
-/// <reference path="../../console/vendor/vectorify.js" />
-/// <reference path="../../console/quadplay-load.js" />
-/// <reference path="../../console/pyxlscript-compiler.js" />
-/// <reference path="../../console/game-json-checks.js" />
 // Load the files of a quadplay game that the Pyxlscript compiler reads. Defines the global `GameFiles`.
 // `loadGame(gamePath, parseJson, includeOs)` returns {gameSource, fileContents} as compile() in console/pyxlscript-compiler.js
 // reads them. `gamePath` is the absolute path of a .game.json file or of a game directory, with "/" or "\" separators and an

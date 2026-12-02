@@ -52,7 +52,8 @@
 #       - `_update_progress.json` reports on the status of the update
 #         thread once launched.
 #
-#       - `_git` executes the command specified in the query in the
+#       - `_git?token=...&cmd=...` executes the `cmd` git command, when
+#         `token` matches the server's token, in the
 #         specified directory and then returns the output, with the
 #         return code on the last line
 #
@@ -60,10 +61,12 @@
 #
 # A "webpath" is a URL subpath, where '/' means the server root = filesystem root_path
 
-import sys, platform
+# Python standard library
+import sys, platform, os, time, threading, socket, argparse, multiprocessing, json, codecs, glob, shutil, re, base64, random, getpass, subprocess, signal, shlex, select, urllib, urllib.parse, urllib.request, tempfile, stat, ipaddress
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 try:
-    import tkinter
+    import tkinter, tkinter.messagebox
 except ImportError as e:
     print('\nError! tkinter is missing from your Python. To fix, ' +
           {'Darwin'  : 'run:\n\n  brew install python-tk\n',
@@ -71,7 +74,8 @@ except ImportError as e:
            'Windows' : 'reinstall Python from python.org\n'}[platform.system()])
     sys.exit(-1)
 
-import os, time, threading, socket, argparse, multiprocessing, json, ssl, codecs, glob, shutil, re, base64, random, getpass, inspect, subprocess, workjson, signal, shlex, tkinter, tkinter.messagebox, urllib, urllib.request, types, tempfile, stat
+# quadplay
+import workjson
 
 
 
@@ -91,10 +95,10 @@ __doc__ = "quadplay console server"
 python_version = str(sys.version_info.major) + '.' + str(sys.version_info.minor)
 
 # Largest common prefix of quad_filepath and game_filepath. Root for web serving
-server_root_filepath = None
+server_root_filepath = ''
 
 # Path to the token.txt file
-token_absfilepath = None
+token_absfilepath = ''
 
 # Magic paths that the browser will use to communicate that it wants
 # an asset listing or game listing for import in IDE mode. Any command
@@ -110,7 +114,7 @@ app_webpath = ''
 # Subdirectories of server_root_filepath that are permitted for http access.
 # These are relative to server_root_filepath and contain a leading slash because
 # they are url subpaths relative to quad://
-webpath_allowlist = None
+webpath_allowlist: list[str] = []
 
 isWindows = (platform.system() == 'Windows')
 isMacOS   = (platform.system() == 'Darwin')
@@ -132,22 +136,20 @@ maybe_print = ignore
 # Parses a version.js file with an embedded 'version = yyyy.mm.dd.hh'
 # string and returns it as a single integer for version comparisons,
 # as well as the human-readable version string.
-def parse_version_js(file_string):
+def parse_version_js(file_string: str) -> dict:
     version_parser = re.compile("^ *const *version *= *['\"]([.0-9]+)*['\"] *;")
-    try:
-        version_string = version_parser.search(file_string).group(1)
-        
-        year, month, day, hour = [int(x) for x in version_string.split('.')]
-        
-        # Months and years have varying length. That doesn't matter.  We
-        # don't need a linear time number. We need one that monotonically
-        # increases. Think of this as parsing a number with an irregular
-        # base per digit.
-        return {'value': ((year * 12 + month) * 32 + day) * 24 + hour,
-                'text': version_string}
-    except:
-        
+    match = version_parser.search(file_string)
+    if match is None:
         return {'value': 0, 'text': file_string}
+    version_string = match.group(1)
+    year, month, day, hour = [int(x) for x in version_string.split('.')]
+
+    # Months and years have varying length. That doesn't matter.  We
+    # don't need a linear time number. We need one that monotonically
+    # increases. Think of this as parsing a number with an irregular
+    # base per digit.
+    return {'value': ((year * 12 + month) * 32 + day) * 24 + hour,
+            'text': version_string}
     
 with open(os.path.join(os.path.dirname(__file__), '../console/version.js')) as file:
     installed_quadplay_version = parse_version_js(file.read())
@@ -156,9 +158,9 @@ with open(os.path.join(os.path.dirname(__file__), '../console/version.js')) as f
 
 
 # Ensure that slashes and case are consistent when on Windows, and make absolute
-def canonicalize_filepath(path): return os.path.normcase(os.path.abspath(path)).replace('\\', '/').replace('//', '/')
+def canonicalize_filepath(path: str) -> str: return os.path.normcase(os.path.abspath(path)).replace('\\', '/').replace('//', '/')
 
-def fatal_error(message):
+def fatal_error(message: str):
     # Initialize the GUI
     window_root = tkinter.Tk()
     window_root.withdraw()
@@ -219,8 +221,7 @@ def parse_args():
         default='',
         nargs='?',
         help=(
-            'Game to load.  If not specified, loads a default game.'
-            ' Example: examples/accel_demo'
+            'Game to load.  If not specified, loads a default game. Example: examples/accel_demo'
         )
     )
     
@@ -279,38 +280,32 @@ if not os.path.exists(my_games_filepath):
         fatal_error("The specified my_quadplay directory (" + my_games_filepath + ") could not be found.")
 
 
-def remove_leading_slash(path): return path[1:] if len(path) > 0 and path[0] == '/' else path
-def remove_trailing_slash(path): return path[:-1] if len(path) > 0 and path[-1] == '/' else path
+def remove_leading_slash(path: str) -> str: return path[1:] if len(path) > 0 and path[0] == '/' else path
+def remove_trailing_slash(path: str) -> str: return path[:-1] if len(path) > 0 and path[-1] == '/' else path
 
 
-try:
-    # Python 3.7+
-    from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
-    QuadplayHTTPServer = ThreadingHTTPServer
-    maybe_print('Initializing Quadplay server using Python ' + python_version + ' ThreadingHTTPServer')
-    
-except ImportError:
-    try:
-        # Python 3+
-        from http.server import HTTPServer, SimpleHTTPRequestHandler
-        maybe_print('Initializing Quadplay server using Python ' + python_version + ' HTTPServer')
-        QuadplayHTTPServer = HTTPServer
-    except ImportError:
-        # Python 2
-        from SimpleHTTPServer import SimpleHTTPRequestHandler
-        import SocketServer
-        QuadplayHTTPServer = SocketServer.TCPServer
-        maybe_print('Initializing Quadplay server using Python ' + python_version + ' SocketServer.TCPServer')
+QuadplayHTTPServer = ThreadingHTTPServer
+maybe_print('Initializing Quadplay server using Python ' + python_version + ' ThreadingHTTPServer')
 
         
 # Returns a string of the line number that calls this function
-def this_line_number(): return str(inspect.currentframe().f_back.f_lineno)
+def this_line_number() -> str: return str(sys._getframe(1).f_lineno)
+
+# True when a key has been pressed in the terminal
+if sys.platform == 'win32':
+    import msvcrt
+    def kbhit() -> bool:
+        return msvcrt.kbhit()
+else:
+    def kbhit() -> bool:
+        dr, dw, de = select.select([sys.stdin], [], [], 0)
+        return dr != []
 
 ##############################################################################      
 
 # Throws an exception with the output on a non-zero error code,
 # otherwise returns the command's output.
-def run_shell_command(cmd, noExceptions=False, quiet=False):
+def run_shell_command(cmd: str, noExceptions: bool = False, quiet: bool = False):
     if not quiet: maybe_print(cmd)
     
     with os.popen(cmd) as stream:
@@ -335,7 +330,7 @@ class UpdateThread(threading.Thread):
         self._status_lock = threading.Lock()
 
         
-    def set_status(self, value):
+    def set_status(self, value: str):
         with self._status_lock:
             self._status = value
 
@@ -423,6 +418,10 @@ class QuadplayHTTPRequestHandler(SimpleHTTPRequestHandler):
     # Files that can be written or deleted by the IDE
     mutable_file_regex = re.compile(r'\.(json|xml|pyxl|png|pdf|yml|yaml|html|txt|md|tmx|mp3)$')
 
+    def is_local_request(self) -> bool:
+        """True when the client connects from this machine. Launching programs is limited to local clients, including under --serve."""
+        return ipaddress.ip_address(self.client_address[0]).is_loopback
+
     # Files that should not print error messages to the script's
     # terminal if not found (there is no way to stop these from
     # printing errors to the *browser's* console).
@@ -445,7 +444,7 @@ class QuadplayHTTPRequestHandler(SimpleHTTPRequestHandler):
         SimpleHTTPRequestHandler.end_headers(self)
 
         
-    def list_directory(self, path):
+    def list_directory(self, path: 'str | os.PathLike[str]'):
         # Prevent directory listing
         self.send_error(404, 'No permission to list directory (' + this_line_number() + ')')
         return None
@@ -474,12 +473,7 @@ class QuadplayHTTPRequestHandler(SimpleHTTPRequestHandler):
         request_token = object['token']
         if request_token != token:
             maybe_print('WARNING: Ignored request without proper token (expected ', token, '/ received ', request_token, ')')
-            response = json.dumps('Bad token', separators = (',', ':'));
-            self.send_response(403)
-            self.send_header('Content-type', 'text/json')
-            self.send_header('Content-length', len(response))
-            self.end_headers()
-            self.wfile.write(response.encode('utf8'))
+            self.send_json_response('Bad token', 403)
             return False
 
         return object
@@ -501,220 +495,437 @@ class QuadplayHTTPRequestHandler(SimpleHTTPRequestHandler):
         else:
             maybe_print('deleted file', filename)
             os.remove(filename)
-        
-        response = json.dumps('OK', separators = (',', ':'));
-        self.send_response(code)
-        self.send_header('Content-type', 'text/json')
-        self.send_header('Content-length', len(response))
-        self.end_headers()
-        self.wfile.write(response.encode('utf8'))
+            response_obj = 'OK'
+
+        self.send_json_response(response_obj, code)
         
     
     # Used for the IDE to write files
     def do_POST(self):
-        global update_thread
-        # maybe_print('\n\nReceived POST from ', self.client_address[0], '\n\n')
-
         object = self.prepare_mutating_request()
         if not object: return
 
         command = object['command']
-        
-        response_obj = None
-        code = 201
-        if command == 'write_file':
-            webpath = object['url']
-            filename = remove_leading_slash(webpath)
-            encoding = object['encoding']
-            contents = object['contents']            
 
-            if not re.search(self.mutable_file_regex, filename) or not any([webpath.startswith(prefix) for prefix in webpath_allowlist]):
-                maybe_print('WARNING: Ignored illegal request to write file (' + this_line_number() + ')', filename)
-                if not re.search(self.mutable_file_regex, filename): maybe_print('  Legal file regex is', self.mutable_file_regex)
-                if not any([webpath.startswith(prefix) for prefix in webpath_allowlist]): maybe_print('  Web path allow list is', webpath_allowlist)
-                response_obj = 'Illegal'
-                code = 403
-            else:
-                if encoding == 'binary':
-                    # Contents are base64 encoded for the JSON transmission.
-                    # Convert back to bytes
-                    contents = base64.standard_b64decode(contents)
-                    with open(filename, 'wb') as f: 
-                        f.write(contents)
-                        # See comment below about flushing
-                        f.flush()
-                        f.close()
-                else:
-                    with codecs.open(filename, 'w', encoding) as f: 
-                        f.write(contents)
-                        # Documentation says that closing the file flushes it, however
-                        # on Windows we get race conditions where new files do not exist
-                        # sometimes for a subsequent read even though they have been
-                        # closed. So, we flush explicitly here, which either affects
-                        # the timing just enough to make it succeed, or hopefully actually
-                        # blocks until the file is written.
-                        f.flush()
-                        f.close()
-                maybe_print('Wrote', encoding, 'file', filename)
+        # Each handler returns [response object, HTTP status code]
+        handler_table = {
+            'write_file':  self.post_write_file,
+            'quit':        self.post_quit,
+            'open':        self.post_open,
+            'new_game':    self.post_new_game,
+            'update':      self.post_update,
+            'export_game': self.post_export_game
+        }
 
-                if isWindows:
-                    # Because of the windows failure to flush files,
-                    # there can be a race condition in the case of
-                    # file renaming, where the client assumes the write
-                    # has finished and then tries to read the same file.
-                    # So, check here to ensure the file exists before returning:
-                    max_iterations = 10
-                    while not os.path.exists(filename) and max_iterations > 0:
-                        time.sleep(0.02)
-                        --max_iterations
-                response_obj = 'OK'
+        if command in handler_table:
+            [response_obj, code] = handler_table[command](object)
+        else:
+            maybe_print('WARNING: Ignored unknown POST command', command)
+            [response_obj, code] = [{'error': 'Unknown command ' + str(command)}, 400]
 
-        elif command == 'quit':
-            # Used in nativeapp mode for the browser to tell the
-            # (invisible) server to exit. Windows and Linux will
-            # detect the browser closing, so this is only essential on
-            # macOS where the menu option closes the TAB but leaves
-            # the browser process still running.
-            print('quadplay server terminated')
+        self.send_json_response(response_obj, code)
 
-            # Hard exit, rather than raising an exception. Needed
-            # because of threads
-            if isWindows:
-                os._exit(0)
-            else:
-                os.kill(os.getpid(), 9)
-            
-            response_obj = 'OK'
-                
-        elif command == 'open':
-            app = object['app']
-            filename = canonicalize_filepath(object['file'])
-                   
-            if app == '<finder>':
-                show_file_in_filesystem(filename)
-            elif isMacOS:
-                cmd = 'open -a "' + app + '" "' + filename + '"'
-                maybe_print(cmd)
-                os.system(cmd)
-            elif isWindows:
-                cmd = '"' + app + '" "' + filename + '"'
-                maybe_print(cmd)
-                subprocess.call(cmd, shell=True)
 
-            response_obj = 'OK'
-            
-        elif command == 'new_game':
-            dir_name = object['dir_name']
-            game_name = object['game_name']
-            src_url = object['src_url']
-            
-            dst_path = my_games_filepath + '/' + dir_name
-
-            # Convert src_url to src_path + src_filename
-            src_path = re.sub(r'^https?://[^/]*/', '', src_url)
-            src_path = re.sub(r'^quad://', quad_filepath, src_path)
-            src_path = remove_leading_slash(os.path.normpath(src_path).replace('\\', '/'))
-            if src_path.endswith('.game.json'):
-                src_path = src_path.split('/')
-                src_filename = src_path[-1]
-                src_path = '/'.join(src_path[:-1])
-            else:
-                # Remove trailing slash
-                if src_path[-1] == '/': src_path[:-1]
-                src_filename = src_path.split('/')[-1] + '.game.json'
-
-            #src_path = os.path.join(quad_filepath, 'examples/starter')
-            #src_filename = 'starter.game.json'
-            
-            maybe_print('Created game', dir_name, 'at', dst_path)
-            
-            # Copy and rename files
-            if os.path.exists(dst_path):
-                code = 406
-                response_obj = {'message': dst_path + ' already exists'}
-            else:
-                # Recursively copy directory
-                shutil.copytree(src_path, dst_path, ignore = shutil.ignore_patterns('.DS_Store', '*~', '#*'))
-                #for filename in ['label64.png', 'label128.png', 'Play.pyxl']:
-                #    shutil.copyfile(os.path.join(starter_path, filename), os.path.join(dst_path, filename))
-                shutil.copyfile(os.path.join(quad_filepath, '.gitignore'), os.path.join(dst_path, '.gitignore'))
-
-                # Parse the starter game
-                game_json = workjson.load(os.path.join(src_path, src_filename))
-
-                # Change the title
-                game_json['title'] = game_name
-                game_json['screenshot_tag'] = game_name
-
-                # Save the new game
-                with open(os.path.join(dst_path, dir_name + '.game.json'), 'wt', encoding='utf8') as f:
-                    f.write(workjson.dumps(game_json, indent=4))
-
-                # Delete the old starter game file
-                os.remove(os.path.join(dst_path, src_filename))
-                
-                response_obj = {'game': '/' + dst_path + '/'}
-                
-        elif command == 'update':
-            maybe_print('Updating quadplay...')
-            if not update_thread or (update_thread.get_status() != 'Running'):
-                update_thread = UpdateThread()
-                update_thread.start()
-                response_obj = 'OK'
-            else:
-                maybe_print('Update already in progress.')
-                response_obj = 'Update already in progress.'
-            
-        elif command == 'export_game':
-            target = object.get('target', 'standalone')
-            
-            # Get the game path from the request
-            game_path = object.get('game_path', '')
-            if not game_path:
-                response_obj = {'error': 'No game path provided'}
-                code = 400
-            else:
-                # Translate web path to filesystem path
-                game_path = self.translate_path(game_path)
-                
-                if not os.path.exists(game_path):
-                    response_obj = {'error': f'Game file not found: {game_path}'}
-                    code = 404
-                else:
-                    try:
-                        # Set up export arguments
-                        args = types.SimpleNamespace()
-                        args.game = game_path 
-                        args.quadpath = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-                        args.noquad = False
-                        args.force = True
-                        args.dry_run = False
-                        args.outpath = None
-                        # Set zipfile to be in the same directory as the game.json
-                        game_dir = os.path.dirname(game_path)
-                        args.zipfile = os.path.join(game_dir, os.path.basename(game_path).replace('.game.json', '.zip'))
-                        
-                        response_obj, code = export_response(args, object)
-
-                    except Exception as e:
-                        response_obj = {'error': str(e)}
-                        code = 500
-
-            response = json.dumps(response_obj, separators = (',', ':'));
-            self.send_response(code)
-            self.send_header('Content-type', 'text/json')
-            self.send_header('Content-length', len(response))
-            self.end_headers()
-            self.wfile.write(response.encode('utf8'))
-
-        response = json.dumps(response_obj, separators = (',', ':'));
+    def send_json_response(self, response_obj: object, code: int):
+        response = json.dumps(response_obj, separators = (',', ':')).encode('utf8')
         self.send_response(code)
         self.send_header('Content-type', 'text/json')
-        self.send_header('Content-length', len(response))
+        self.send_header('Content-length', str(len(response)))
         self.end_headers()
-        self.wfile.write(response.encode('utf8'))
+        self.wfile.write(response)
+
+
+    def post_write_file(self, object: dict) -> list:
+        webpath = object['url']
+        filename = remove_leading_slash(webpath)
+        encoding = object['encoding']
+        contents = object['contents']
+
+        legal_name = re.search(self.mutable_file_regex, filename)
+        legal_path = any([webpath.startswith(prefix) for prefix in webpath_allowlist])
+        if not legal_name or not legal_path:
+            maybe_print('WARNING: Ignored illegal request to write file (' + this_line_number() + ')', filename)
+            if not legal_name: maybe_print('  Legal file regex is', self.mutable_file_regex)
+            if not legal_path: maybe_print('  Web path allow list is', webpath_allowlist)
+            return ['Illegal', 403]
+
+        if encoding == 'binary':
+            # Contents are base64 encoded for the JSON transmission.
+            # Convert back to bytes
+            with open(filename, 'wb') as f: 
+                f.write(base64.standard_b64decode(contents))
+                # See comment below about flushing
+                f.flush()
+        else:
+            with codecs.open(filename, 'w', encoding) as f: 
+                f.write(contents)
+                # Documentation says that closing the file flushes it, however
+                # on Windows we get race conditions where new files do not exist
+                # sometimes for a subsequent read even though they have been
+                # closed. So, we flush explicitly here, which either affects
+                # the timing just enough to make it succeed, or hopefully actually
+                # blocks until the file is written.
+                f.flush()
+        maybe_print('Wrote', encoding, 'file', filename)
+
+        if isWindows:
+            # Because of the windows failure to flush files,
+            # there can be a race condition in the case of
+            # file renaming, where the client assumes the write
+            # has finished and then tries to read the same file.
+            # So, check here to ensure the file exists before returning:
+            max_iterations = 10
+            while not os.path.exists(filename) and max_iterations > 0:
+                time.sleep(0.02)
+                max_iterations -= 1
+        return ['OK', 201]
+
+
+    def post_quit(self, object: dict) -> list:
+        # Used in nativeapp mode for the browser to tell the
+        # (invisible) server to exit. Windows and Linux will
+        # detect the browser closing, so this is only essential on
+        # macOS where the menu option closes the TAB but leaves
+        # the browser process still running.
+        print('quadplay server terminated')
+
+        # Hard exit. An exception would leave the other threads running
+        if isWindows:
+            os._exit(0)
+        else:
+            os.kill(os.getpid(), 9)
+        return ['OK', 201]
+
+
+    def post_open(self, object: dict) -> list:
+        if not self.is_local_request():
+            maybe_print('WARNING: Rejected open command from remote client', self.client_address[0])
+            return ['Forbidden', 403]
+
+        app = object['app']
+        filename = canonicalize_filepath(object['file'])
+               
+        if app == '<finder>':
+            show_file_in_filesystem(filename)
+        elif isMacOS:
+            argv = ['open', '-a', app, filename]
+            maybe_print(argv)
+            subprocess.call(argv)
+        elif isWindows:
+            argv = [app, filename]
+            maybe_print(argv)
+            subprocess.call(argv)
+
+        return ['OK', 201]
+
+
+    def post_new_game(self, object: dict) -> list:
+        dir_name = object['dir_name']
+        game_name = object['game_name']
+        
+        dst_path = my_games_filepath + '/' + dir_name
+        if os.path.exists(dst_path):
+            return [{'message': dst_path + ' already exists'}, 406]
+
+        # Convert src_url to src_path + src_filename
+        src_path = re.sub(r'^https?://[^/]*/', '', object['src_url'])
+        src_path = re.sub(r'^quad://', quad_filepath, src_path)
+        src_path = remove_trailing_slash(remove_leading_slash(os.path.normpath(src_path).replace('\\', '/')))
+        if src_path.endswith('.game.json'):
+            src_filename = src_path.split('/')[-1]
+            src_path = '/'.join(src_path.split('/')[:-1])
+        else:
+            src_filename = src_path.split('/')[-1] + '.game.json'
+
+        maybe_print('Created game', dir_name, 'at', dst_path)
+
+        # Recursively copy directory
+        shutil.copytree(src_path, dst_path, ignore = shutil.ignore_patterns('.DS_Store', '*~', '#*'))
+        shutil.copyfile(os.path.join(quad_filepath, '.gitignore'), os.path.join(dst_path, '.gitignore'))
+
+        # Retitle the starter game and save it under the new name
+        game_json = workjson.load(os.path.join(src_path, src_filename))
+        game_json['title'] = game_name
+        game_json['screenshot_tag'] = game_name
+        with open(os.path.join(dst_path, dir_name + '.game.json'), 'wt', encoding='utf8') as f:
+            f.write(workjson.dumps(game_json, indent=4))
+
+        # Delete the old starter game file
+        os.remove(os.path.join(dst_path, src_filename))
+        return [{'game': '/' + dst_path + '/'}, 201]
+
+
+    def post_update(self, object: dict) -> list:
+        global update_thread
+        maybe_print('Updating quadplay...')
+        if update_thread and (update_thread.get_status() == 'Running'):
+            maybe_print('Update already in progress.')
+            return ['Update already in progress.', 201]
+
+        update_thread = UpdateThread()
+        update_thread.start()
+        return ['OK', 201]
+
+
+    def post_export_game(self, object: dict) -> list:
+        game_path = object['game_path']
+        if not game_path:
+            return [{'error': 'No game path provided'}, 400]
+
+        # Translate web path to filesystem path
+        game_path = self.translate_path(game_path)
+        if not os.path.exists(game_path):
+            return [{'error': f'Game file not found: {game_path}'}, 404]
+
+        args = argparse.Namespace()
+        args.game = game_path 
+        args.quadpath = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+        args.noquad = False
+        args.force = True
+        args.dry_run = False
+        args.outpath = None
+        # Set zipfile to be in the same directory as the game.json
+        args.zipfile = os.path.join(os.path.dirname(game_path), os.path.basename(game_path).replace('.game.json', '.zip'))
+        try:
+            [response_obj, code] = export_response(args, object)
+        except Exception as e:
+            [response_obj, code] = [{'error': str(e)}, 500]
+        return [response_obj, code]
 
         
+    # Asset types listed by the asset query, the raw file extension of each, and
+    # the extensions of art source files
+    asset_type_array = ['font', 'sprite', 'sound', 'map', 'data']
+    raw_asset_extension_table = {'sprite': 'png', 'font': 'png', 'sound': 'mp3', 'map': 'tmx'}
+    asset_source_extension_array = ['kra', 'psd', 'ase', 'aseprite']
+
+    # Properties of each game.json that the game query returns
+    game_list_properties = ['developer', 'version', 'min_players', 'max_players', 'cooperative', 'competitive', 'achievements', 'highscores']
+
+
+    def query_aux_webpath(self, query: str) -> str | None:
+        """The web path in `query`, or None after sending a 403 when it is outside webpath_allowlist."""
+        aux_webpath = query[query.index('=') + 1:]
+        if not any([aux_webpath.startswith(prefix) for prefix in webpath_allowlist]):
+            self.send_error(403, 'Illegal webpath (' + this_line_number() + '): ' + aux_webpath)
+            return None
+        return aux_webpath
+
+
+    def get_update_progress(self, query: str) -> list | None:
+        if not update_thread:
+            return [{'status': 'No update in progress.', 'restartServer': False, 'done': True}, 200]
+        status = update_thread.get_status()
+        return [{'status': status, 'done': status != 'Running', 'restartServer': status == 'Done. Restart server.'}, 200]
+
+
+    def get_config(self, query: str) -> list | None:
+        response_obj = {}
+        if not args.kiosk: response_obj['IDE_USER'] = os.environ['USERNAME' if isWindows else 'USER']
+        response_obj['rootPath'] = server_root_filepath
+        response_obj['hasFinder'] = isWindows or isMacOS
+        response_obj['hasGit'] = hasGit
+
+        if isWindows or isMacOS:
+            # The first existing path of each known external application
+            applications = []
+            potential_applications = workjson.load(os.path.join(quad_filepath, 'console/external-applications.json'))['Windows' if isWindows else 'macOS']
+            for app in potential_applications:
+                for path in app['paths']:
+                    path = canonicalize_filepath(os.path.expandvars(os.path.expanduser(path)))
+                    if os.path.exists(path):
+                        applications.append({'name': app['name'], 'path': path, 'types': app['types']})
+                        break
+            response_obj['applications'] = applications
+        return [response_obj, 200]
+
+
+    def get_script_list(self, query: str) -> list | None:
+        aux_webpath = self.query_aux_webpath(query)
+        if aux_webpath is None: return None
+
+        # List the pyxl files, excluding magic directories
+        files = glob.glob(remove_leading_slash(aux_webpath) + '**/*.pyxl', recursive=True)
+        files = sorted([f for f in files if not self.special_dir_regex.search(f)])
+
+        # List additional files from the built-in scripts folder
+        files += ['quad://' + f[len(quad_filepath):] for f in sorted(glob.glob(quad_filepath + 'scripts/*.pyxl'))]
+                    
+        # Fix slashes on windows
+        if isWindows: files = [f.replace('\\', '/') for f in files]
+        return [files, 200]
+
+
+    def get_doc_list(self, query: str) -> list | None:
+        aux_webpath = self.query_aux_webpath(query)
+        if aux_webpath is None: return None
+
+        # List the files. Include magic directories; we want journals and such in this list
+        aux_filepath = remove_leading_slash(aux_webpath)
+        files = []
+        for extension in ['html', 'md', 'pdf', 'txt']:
+            files += glob.glob(aux_filepath + '**/*.' + extension, recursive=True)
+        files.sort()
+
+        # Fix slashes on windows
+        if isWindows: files = [f.replace('\\', '/') for f in files]
+        return [files, 200]
+
+
+    def get_asset_list(self, query: str) -> list | None:
+        aux_webpath = self.query_aux_webpath(query)
+        if aux_webpath is None: return None
+        aux_filepath = remove_leading_slash(aux_webpath)
+
+        # Raw files to exclude because they are already in use. Exclude
+        # the files from quadplay's own metadata automatically.
+        exclude_table = {}
+        for f in ['label64.png', 'label128.png', 'preview.png']:
+            exclude_table[aux_filepath + f] = True
+
+        # Get json assets from the game directory and build the exclude list.
+        # This must be done before iterating for raw assets because multiple
+        # asset types use the same type of raw file (e.g., PNG).
+        response_obj = {}
+        for t in self.asset_type_array:
+            response_obj[t] = glob.glob(remove_leading_slash(aux_webpath + '**/*.' + t + '.json'), recursive=True)
+            self.exclude_asset_urls(response_obj[t], aux_filepath, exclude_table)
+
+        # Art source files, pre-export. These will be used by
+        # the IDE to set up source_url when performing import
+        # of a PNG
+        response_obj['source'] = self.asset_source_files(aux_webpath)
+
+        for t in self.asset_type_array:
+            response_obj[t] = self.complete_asset_list(t, response_obj[t], aux_webpath, exclude_table)
+        return [response_obj, 200]
+
+
+    def exclude_asset_urls(self, json_files: list, aux_filepath: str, exclude_table: dict):
+        """Add the raw file url of each asset in `json_files` to `exclude_table`."""
+        for file in json_files:
+            try:
+                tmp = workjson.load(file)
+                if 'url' in tmp:
+                    exclude_table[aux_filepath + tmp['url']] = True
+            except (OSError, ValueError):
+                maybe_print('Warning: Could not parse ' + file)
+
+
+    def asset_source_files(self, aux_webpath: str) -> list:
+        source = []
+        for source_extension in self.asset_source_extension_array:
+            raw_files = glob.glob(remove_leading_slash(aux_webpath + '**/*.' + source_extension), recursive=True)
+            # Remove anything in a magic directory
+            source += [f for f in raw_files if not self.special_dir_regex.search(f)]
+        source = sorted(source)
+
+        # Fix slashes on windows
+        if isWindows: source = [f.replace('\\', '/') for f in source]
+        return source
+
+
+    def complete_asset_list(self, t: str, json_files: list, aux_webpath: str, exclude_table: dict) -> list:
+        """`json_files` of asset type `t` with the unused raw files of the game directory, sorted,
+        followed by the json assets of type `t` from the quadplay directory."""
+        raw_files = []
+        if t != 'data':
+            raw_files = glob.glob(remove_leading_slash(aux_webpath + '**/*.' + self.raw_asset_extension_table[t]), recursive=True)
+
+        files = json_files + [f for f in raw_files if not f in exclude_table]
+
+        # Remove anything in a magic directory, and sort
+        files = sorted([f for f in files if not self.special_dir_regex.search(f)])
+
+        files += ['quad://' + f[len(quad_filepath):] for f in sorted(glob.glob(quad_filepath + t + ('s' if t != 'data' else '') + '/*.' + t + '.json'))]
+                    
+        # Fix slashes on windows
+        if isWindows: files = [f.replace('\\', '/') for f in files]
+        return files
+
+
+    def get_game_list(self, query: str) -> list | None:
+        game_directory_table = {'examples' : quad_filepath + 'examples',
+                                'builtins' : quad_filepath + 'games',
+                                'mine'     : my_games_filepath}
+
+        # For alpha testers and internal development
+        if os.path.exists(quad_filepath + '_alpha'):
+            game_directory_table['alpha'] = quad_filepath + '_alpha'
+            game_directory_table['tests'] = quad_filepath + '_test'
+
+        response_obj = {}
+        for key, directory in game_directory_table.items():
+            # Do not change case on Windows (because this will be part of the json file that is read
+            # on multiple platforms) but *do* fix slashes
+            game_paths = [path.replace('\\', '/') for path in sorted(glob.glob(directory + '/**/*.game.json', recursive=True))]
+            response_obj[key] = [self.game_list_entry(key, path) for path in game_paths]
+        return [response_obj, 200]
+
+
+    def game_list_entry(self, key: str, path: str) -> dict:
+        """The game query entry for the game.json at `path` in game directory `key`."""
+        # Mine is relative to the web root. Shorten built-ins to quad://
+        url = ('/' + path) if key == 'mine' else ('quad://' + path[len(quad_filepath):])
+
+        # Shorten games with redundant names (the same as the folder) to just the directory
+        entry = {'url': re.sub(r'(?P<name>/[^/]+)(?P=name)\.game\.json$', r'\1/', url)}
+
+        # Fetch the titles
+        with open(path, 'rt', encoding='utf8') as f:
+            game = workjson.loads(f.read())
+        entry['title'] = game['title']
+        entry['description'] = game['description'] if 'description' in game else ''
+        for prop in self.game_list_properties:
+            if prop in game: entry[prop] = game[prop]
+        return entry
+
+
+    def get_git(self, webpath: str, query: str):
+        """Run a permitted git command for a local client with the server token and
+        send its exit code and output as plain text."""
+        response_code = 200
+        response = '-1\n'
+
+        params = urllib.parse.parse_qs(query)
+        git_cmd = params['cmd'][0] if 'cmd' in params else ''
+
+        if not self.is_local_request():
+            maybe_print('WARNING: Rejected git command from remote client', self.client_address[0])
+            response_code = 403
+        elif params.get('token') != [token]:
+            maybe_print('WARNING: Ignored git command without proper token: git ' + git_cmd)
+            response_code = 403
+        elif not hasGit:
+            # Should not have issued a git command
+            maybe_print('Prevented: git ' + git_cmd)
+            response_code = 404
+        elif git_cmd.split(' ')[0] in ['pull', 'push', 'status', 'add', 'commit', 'merge', 'reset', 'fetch'] and not ('&' in git_cmd or '|' in git_cmd or ';' in git_cmd):
+            # For security, the command is a permitted one with nothing else packed into it
+            git_cmd = 'git -C ' + os.path.dirname(remove_leading_slash(webpath)) + ' ' + git_cmd
+            maybe_print(git_cmd)
+
+            # Capture stderr so it doesn't spam the console. No need to restore the
+            # directory after the command because run_shell_command makes a new shell
+            if not isWindows:
+                # Send stderr to stdout
+                git_cmd = git_cmd + ' 2>&1'
+                
+            (output, return_code) = run_shell_command(git_cmd, True, True)
+            response = str(return_code) + '\n' + output
+        else:
+            # Illegal command
+            maybe_print('Rejected illegal git command: git ' + git_cmd)
+            response_code = 403
+        
+        self.send_response(response_code)
+        self.send_header('Content-type', 'text/plain')
+        response_bytes = response.encode('utf8')
+        self.send_header('Content-length', str(len(response_bytes)))
+        self.end_headers()
+        self.wfile.write(response_bytes)
+
+
     def do_GET(self):        
         # Remove the query and collapse any '..' in the path
         path_parts = self.path.split('?')
@@ -743,269 +954,31 @@ class QuadplayHTTPRequestHandler(SimpleHTTPRequestHandler):
         filepath = remove_leading_slash(webpath)
         self.path = filepath
 
-        if webpath in [config_query_webpath, asset_query_webpath, game_query_webpath, doc_query_webpath, script_query_webpath, update_progress_query_webpath]:
-            response_obj = {}
+        # Each handler returns [response object, HTTP status code], or None
+        # after it has sent an error response
+        query_handler_table = {
+            update_progress_query_webpath: self.get_update_progress,
+            config_query_webpath:          self.get_config,
+            script_query_webpath:          self.get_script_list,
+            doc_query_webpath:             self.get_doc_list,
+            asset_query_webpath:           self.get_asset_list,
+            game_query_webpath:            self.get_game_list
+        }
 
-            # default to "OK"
-            response_code = 200
-            
-            if webpath == update_progress_query_webpath:
-                if update_thread:
-                    status = update_thread.get_status()
-                    response_obj['status'] = status
-                    response_obj['done'] = (status != 'Running')
-                    response_obj['restartServer'] = (status == 'Done. Restart server.')
-                else:
-                    response_obj['status'] = 'No update in progress.'
-                    response_obj['restartServer'] = False
-                    response_obj['done'] = True
-                    
-            elif webpath == config_query_webpath:
-                if not args.kiosk: response_obj['IDE_USER'] = os.environ['USERNAME' if isWindows else 'USER']
-                response_obj['rootPath'] = server_root_filepath
-                response_obj['hasFinder'] = isWindows or isMacOS
-                response_obj['hasGit'] = hasGit
-
-                if isWindows or isMacOS:
-                    applications = []
-                    response_obj['applications'] = applications
-                    potential_applications = workjson.load(os.path.join(quad_filepath, 'console/external-applications.json'))['Windows' if isWindows else 'macOS']
-                    for app in potential_applications:
-                        for path in app['paths']:
-                            path = canonicalize_filepath(os.path.expandvars(os.path.expanduser(path)))
-                            if os.path.exists(path):
-                                # Found this app
-                                applications.append({'name': app['name'], 'path': path, 'types': app['types']})
-                                #print('FOUND', path)
-                                break
-                            #else:
-                            #    print('Did not find', path)
-                            
-            elif webpath == script_query_webpath:
-                aux_webpath = query[query.index('=') + 1:]
-                # Security: check if aux_webpath has a prefix in webpath_allowlist
-                if not any([aux_webpath.startswith(prefix) for prefix in webpath_allowlist]):
-                    self.send_error(403, 'Illegal webpath (' + this_line_number() + '): ' + aux_webpath)
-                    return
-
-                # List the pyxl files
-                aux_filepath = remove_leading_slash(aux_webpath)
-                response_obj = glob.glob(aux_filepath + '**/*.pyxl', recursive=True)
-
-                # Remove anything in a magic directory
-                response_obj = [f for f in response_obj if not self.special_dir_regex.search(f)]
-                
-                # Sort all files
-                response_obj.sort()
-
-                # List additional files from the built-in scripts folder
-                response_obj += ['quad://' + f[len(quad_filepath):] for f in sorted(glob.glob(quad_filepath + 'scripts/*.pyxl'))]
-                    
-                # Fix slashes on windows
-                if isWindows: response_obj = [f.replace('\\', '/') for f in response_obj]
-
-            elif webpath == doc_query_webpath:
-                aux_webpath = query[query.index('=') + 1:]
-
-                # Security: check if aux_webpath has a prefix in webpath_allowlist
-                if not any([aux_webpath.startswith(prefix) for prefix in webpath_allowlist]):
-                    self.send_error(403, 'Illegal webpath: (' + this_line_number() + ')' + aux_webpath)
-                    return
-
-                aux_filepath = remove_leading_slash(aux_webpath)
-                # List the files
-                response_obj =  glob.glob(aux_filepath + '**/*.html', recursive=True)
-                response_obj += glob.glob(aux_filepath + '**/*.md',   recursive=True)
-                response_obj += glob.glob(aux_filepath + '**/*.pdf',  recursive=True)
-                response_obj += glob.glob(aux_filepath + '**/*.txt',  recursive=True)
-
-                # Do not remove any magic directory files; we want journals and such in this list
-                
-                # Sort all files
-                response_obj.sort()
-                    
-                # Fix slashes on windows
-                if isWindows: response_obj = [f.replace('\\', '/') for f in response_obj]
-                
-            elif webpath == asset_query_webpath:
-                aux_webpath = query[query.index('=') + 1:]
-
-                # Security: check if aux_webpath has a prefix in webpath_allowlist
-                if not any([aux_webpath.startswith(prefix) for prefix in webpath_allowlist]):
-                    self.send_error(403, 'Illegal webpath: (' + this_line_number() + ')' + aux_webpath)
-                    return
-                
-                # Raw files to exclude because they are already in use. Exclude
-                # the files from quadplay's own metadata automatically.
-                exclude_table = {}
-                for f in ['label64.png', 'label128.png', 'preview.png']:
-                    exclude_table[remove_leading_slash(aux_webpath) + f] = True
-
-                # Search (quad_filepath | aux_webpath) + type + 's/*.' + type + '.json'
-                asset_type_array = ['font', 'sprite', 'sound', 'map', 'data']
-                raw_extension_table = {'sprite': 'png', 'font': 'png', 'sound': 'mp3', 'map': 'tmx'}
-                source_extension_array = ['kra', 'psd', 'ase', 'aseprite']
-
-                # Get json assets from the game directory and build the exclude list.
-                # This must be done before iterating for raw assets because multiple
-                # asset types use the same type of raw file (e.g., PNG).
-                for t in asset_type_array:
-                    # Get the json files from the game directory
-                    response_obj[t] = glob.glob(remove_leading_slash(aux_webpath + '**/*.' + t + '.json'), recursive=True)
-
-                    # Look in each of the files for the URLs of raw files to exclude
-                    for file in response_obj[t]:
-                        try:
-                            tmp = workjson.load(file)
-                            if 'url' in tmp:
-                                exclude_table[remove_leading_slash(aux_webpath) + tmp['url']] = True
-                        except:
-                            maybe_print('Warning: Could not parse ' + file)
-
-                # Art source files, pre-export. These will be used by
-                # the IDE to set up source_url when performing import
-                # of a PNG
-                response_obj['source'] = []
-                for source_extension in source_extension_array:
-                    raw_files = glob.glob(remove_leading_slash(aux_webpath + '**/*.' + source_extension), recursive=True)
-
-                    # Remove anything in a magic directory
-                    response_obj['source'] += [f for f in raw_files if not self.special_dir_regex.search(f)]
-
-                # Sort
-                response_obj['source'] = sorted(response_obj['source'])
-
-                # Fix slashes on windows
-                if isWindows: response_obj['source'] = [f.replace('\\', '/') for f in response_obj['source']]
-                
-                # Get additional raw files from the game directory and
-                # json assets from the quadplay directory.
-                for t in asset_type_array:
-                    # Get raw files
-                    if t != 'data':
-                        raw_files = glob.glob(remove_leading_slash(aux_webpath + '**/*.' + raw_extension_table[t]), recursive=True)
-                    else:
-                        raw_files = []
-
-                    # Remove anything that is in exclude_table from raw_files 
-                    raw_files = [f for f in raw_files if not f in exclude_table]
-                    
-                    # Append these raw files
-                    response_obj[t] += raw_files
-
-                    # Remove anything in a magic directory
-                    response_obj[t] = [f for f in response_obj[t] if not self.special_dir_regex.search(f)]
-
-                    # Sort
-                    response_obj[t] = sorted(response_obj[t])
-
-                    # Get the json files from the quadplay directory,
-                    # sort, and append them to the list
-                    response_obj[t] += ['quad://' + f[len(quad_filepath):] for f in sorted(glob.glob(quad_filepath + t + ('s' if t != 'data' else '') + '/*.' + t + '.json'))]
-                    
-                    # Fix slashes on windows
-                    if isWindows: response_obj[t] = [f.replace('\\', '/') for f in response_obj[t]]
-
-            elif webpath == game_query_webpath:
-
-                # Detect games with the same name as the folder
-                redundant_pattern = re.compile(r'(?P<name>/[^/]+)(?P=name)\.game\.json$')
-                set = {'examples' : quad_filepath + 'examples',
-                       'builtins' : quad_filepath + 'games',
-                       'mine'     : my_games_filepath}
-
-                # For alpha testers and internal development
-                if os.path.exists(quad_filepath + '_alpha'):
-                    set['alpha'] = quad_filepath + '_alpha'
-                    set['tests'] = quad_filepath + '_test'
-
-                copied_properties = ['developer', 'version', 'min_players', 'max_players', 'cooperative', 'competitive', 'achievements', 'highscores']
-
-                for key, path in set.items():
-                    # Do not change case on Windows (because this will be part of the json file that is read
-                    # on multiple platforms) but *do* fix slashes
-                    list = [{'url': path.replace('\\', '/'), 'title': 'TBD'} for path in sorted(glob.glob(path + '/**/*.game.json', recursive=True))]
-                    for entry in list:
-                        path = entry['url']
-
-                        if key == 'mine':
-                            # Make relative to the web root
-                            entry['url'] = '/' + entry['url']
-                        else:
-                            # Shorten built-ins to quad://
-                            entry['url'] = 'quad://' + path[len(quad_filepath):]
-
-                        # Shorten games with redundant names to just the directory
-                        entry['url'] = redundant_pattern.sub(r'\1/', entry['url'])
-                        # Fetch the titles
-                        with open(path, 'rt', encoding='utf8') as f:
-                            game = workjson.loads(f.read())
-                            entry['description'] = game['description'] if 'description' in game else ''
-                            entry['title'] = game['title']
-                            for prop in copied_properties:
-                                if prop in game: entry[prop] = game[prop]
-                                    
-                    response_obj[key] = list
-
-            response = json.dumps(response_obj, separators = (',', ':'))
-            self.send_response(response_code)
-            self.send_header('Content-type', 'text/json')
-            self.send_header('Content-length', len(response))
-            self.end_headers()
-            self.wfile.write(response.encode('utf8'))
+        if webpath in query_handler_table:
+            result = query_handler_table[webpath](query)
+            if result: self.send_json_response(result[0], result[1])
             
         elif webpath.endswith('/_git'):
-            response_code = 200
-            response = '-1\n'
-
-            git_cmd = urllib.parse.unquote(query)
+            self.get_git(webpath, query)
             
-            if not hasGit:
-                # Should not have issued a git command
-                maybe_print('Prevented: git ' + git_cmd)
-                response_code = 404
-            else:
-                # For security, verify that this is a permitted command
-                # and has nothing else packed into it
-                if git_cmd.split(' ')[0] in ['pull', 'push', 'status', 'add', 'commit', 'merge', 'reset', 'fetch'] and not ('&' in git_cmd or '|' in git_cmd or ';' in git_cmd):
-                    # Run the git command
-                    response = '0\n'
-
-                    file_path = os.path.dirname(remove_leading_slash(webpath))
-                    git_cmd = 'git -C ' + file_path + ' ' + git_cmd
-                  
-                    maybe_print(git_cmd)
-
-                    # Build the command capturing stderr so it doesn't spam the console.
-                    # 
-                    # No need to restore the directory after the command because
-                    # run_shell_command makes a new shell
-                    
-                    if not isWindows:
-                        # Send stderr to stdout
-                        git_cmd = git_cmd + ' 2>&1'
-                        
-                    (response, return_code) = run_shell_command(git_cmd, True, True)
-                    response = str(return_code) + '\n' + response
-                    
-                else:
-                    # Illegal command
-                    maybe_print('Rejected illegal git command: git ' + git_cmd)
-                    # "Forbidden" error code
-                    response_code = 403
-            
-            self.send_response(response_code)
-            self.send_header('Content-type', 'text/plain')
-            self.send_header('Content-length', len(response))
-            self.end_headers()
-            self.wfile.write(response.encode('utf8'))
             
         elif re.search(self.silent_404_file_regex, webpath) and not os.path.exists(filepath):
             # Check to see if this file does not exist. If it does
             # not, return the 404 error but do not print to the terminal
             self.send_response(404)
             self.send_header('Content-type', 'text/json')
-            self.send_header('Content-length', 0)
+            self.send_header('Content-length', '0')
             self.end_headers()
         else:
             # Serve the file
@@ -1019,18 +992,18 @@ class QuadplayHTTPRequestHandler(SimpleHTTPRequestHandler):
                    f.close()
 
                    
-    def log_request(self, code = '-', size = '-'):
+    def log_request(self, code: int | str = '-', size: int | str = '-'):
         # Overridden to not show all requests
         #self.log_message('"%s" %s %s', self.requestline, str(code), str(size))
         pass
 
     
-    def log_error(self, format, *args):
+    def log_error(self, format: str, *args: object):
         # Overridden to allow a debugging point
         self.log_message(format, *args)
 
         
-    def translate_path(self, path):
+    def translate_path(self, path: str) -> str:
         if path == '/favicon.ico':
             # Browsers sometimes ask for the icon from this
             # location. Send them to the quadplay directory instead
@@ -1079,7 +1052,7 @@ if isWindows and args.gamepath:
         
 # Makes a path relative to the server_root_filepath, and thus "absolute"
 # for the web server root (not for the filesystem)
-def platform_www_abspath(p):
+def platform_www_abspath(p: str) -> str:
     if isWindows:
         p = p[len(server_root_filepath):]
         if not p.endswith('.game.json'): p = os.path.join(p, '')
@@ -1142,11 +1115,8 @@ if False:
     maybe_print('webpath_allowlist      = ', webpath_allowlist, '\n')
     sys.exit()
 
-# SSL support doesn't work yet due to self-signed certificate problems
-useSSL = False
-
 # Runs in a different process
-def launchServer(post_token):
+def launchServer(post_token: str):
     global httpd, args, server_root_filepath, token
 
     # Assign back to the global token. We have to do this because
@@ -1160,22 +1130,15 @@ def launchServer(post_token):
     if not isWindows or server_root_filepath != '':
         os.chdir(server_root_filepath)
 
+    # '' = 0.0.0.0 = all local IP addresses, needed for
+    # supporting devices other than just localhost
+    server_address = ('' if args.serve else 'localhost', args.port)
     attempts = 0
     while attempts < 2:
         try:
             attempts += 1
-            # '' = 0.0.0.0 = all local IP addresses, needed for
-            # supporting devices other than just localhost
-            server_address = ('' if args.serve else 'localhost', args.port)
             httpd = QuadplayHTTPServer(server_address, QuadplayHTTPRequestHandler)
             
-            if useSSL:
-                # This path is never used in the current implementation
-                httpd.socket = ssl.wrap_socket(httpd.socket, 
-                                               keyfile='console/ssl/local-key.pem', 
-                                               certfile='console/ssl/local-cert.pem',
-                                               do_handshake_on_connect=False,
-                                               server_side=True)
             httpd.serve_forever()
             os.chdir(old_path)
             return
@@ -1193,7 +1156,7 @@ def launchServer(post_token):
                         'http://localhost:' + str(server_address[1]) + '/',
                         bytes('{"command":"quit","token":"' + old_token + '"}', 'utf-8'),
                         {'Content-Type': 'application/json;charset=UTF-8'}))
-                except:
+                except OSError:
                     # The server on the other side will terminate immediately
                     # (or, it might be unresponsive!)
                     pass
@@ -1216,7 +1179,7 @@ def developer_query():
 
 
 
-def export_response(args: types.SimpleNamespace, request: dict) -> tuple[dict, int]:
+def export_response(args: argparse.Namespace, request: dict) -> tuple[dict, int]:
     import export
     export.export(args)
     show_file_in_filesystem(args.zipfile)
@@ -1225,68 +1188,71 @@ def export_response(args: types.SimpleNamespace, request: dict) -> tuple[dict, i
 
 #######################################################################
         
-def main():
-    global webpath_allowlist, server_root_filepath, token, quadplay_origin
+def show_file_in_filesystem(filepath: str):
+    """Show a file in the system's file explorer.
+    
+    Args:
+        filepath (str): Absolute path to the file to show
+    """
+    if sys.platform == 'darwin':  # macOS
+        subprocess.run(['open', '-R', filepath])
+    elif sys.platform == 'win32':  # Windows
+        subprocess.run(['explorer', '/select,', filepath])
+    else:  # Linux
+        subprocess.run(['xdg-open', os.path.dirname(filepath)])
 
-    quadplay_origin = find_quadplay_origin()
-    token = "%0.7X" % random.randrange(0, 0x10000000)
 
-    if not args.quiet:
-        if isWindows: os.system('color')
-        banner = ['',
-            '\033[91m                      ╷       ╷                    ',
-            '\033[95m╭───╮ ╷   ╷  ───╮ ╭── │ ╭───╮ │   ───╮ ╷   ╷   ▒▒  ',
-            '\033[94m│   │ │   │ ╭── │ │   │ │   │ │  ╭── │ │   │ ▒▒  ▒▒',
-            '\033[96m╰── │ ╰───┘ ╰───╯ ╰───╯ │ ──╯ ╰─ ╰───╯ ╰── │   ▒▒  ',
-            '\033[37m    ╵                   ╵                ──╯       ','\033[0m']
-        
-        for line in banner:
-            maybe_print('         ' + line)
+def print_banner():
+    if isWindows: os.system('color')
+    banner = ['',
+        '\033[91m                      ╷       ╷                    ',
+        '\033[95m╭───╮ ╷   ╷  ───╮ ╭── │ ╭───╮ │   ───╮ ╷   ╷   ▒▒  ',
+        '\033[94m│   │ │   │ ╭── │ │   │ │   │ │  ╭── │ │   │ ▒▒  ▒▒',
+        '\033[96m╰── │ ╰───┘ ╰───╯ ╰───╯ │ ──╯ ╰─ ╰───╯ ╰── │   ▒▒  ',
+        '\033[37m    ╵                   ╵                ──╯       ','\033[0m']
+    
+    for line in banner:
+        maybe_print('         ' + line)
 
-    maybe_print('_________________________________________________________________________\n')
-    maybe_print('quadplay version ' + installed_quadplay_version['text'] + ' from ' + quadplay_origin + '\n')
 
-    myip = '127.0.0.1'
-    if args.serve:
-        try:
-            maybe_print('Getting IP address...')
-            myip = ''
+def macos_ipconfig_address() -> str:
+    """The address of en0, else en1, else ''."""
+    return (os.popen('ipconfig getifaddr en0').read().strip() or
+            os.popen('ipconfig getifaddr en1').read().strip())
 
-            # just try this first on mac because the other approaches fail so frequently
-            if isMacOS:
-               myip = (os.popen('ipconfig getifaddr en0').read().strip() or
-                       os.popen('ipconfig getifaddr en1').read().strip())
-            if not myip: myip = socket.gethostbyname(socket.gethostname())
-        except:
-            if isMacOS:
-                # The above can fail apparently randomly on MacOS (https://bugs.python.org/issue35164)
-                # and that has happened to us. This is a workaround:
-                maybe_print('gethostbyname failed due to a known MacOS internal error. Falling back to\nipconfig...')
-                
-                myip = os.popen('ipconfig getifaddr en0').read().strip()
-                if not myip:
-                   maybe_print('Could not find en0. Looking for en1...')
-                   myip = os.popen('ipconfig getifaddr en1').read().strip()
-                
-                if not myip:
-                    maybe_print('WARNING: ipconfig could not find a valid en0 or en1 adapter. Server IP address is unknown.')
-                    myip = '127.0.0.1'
-                else:
-                    maybe_print('WARNING: gethostbyname unexpectedly failed. Server IP address is unknown.')
-                    myip = '127.0.0.1'
-                    
-    url = 'http' + ('s' if useSSL else '')+ '://' + myip + ':' + str(args.port)
+
+def serve_ip_address() -> str:
+    """The address of this machine on the local network, or 127.0.0.1 when it is unknown."""
+    maybe_print('Getting IP address...')
+    try:
+        # just try this first on mac because the other approaches fail so frequently
+        myip = macos_ipconfig_address() if isMacOS else ''
+        return myip or socket.gethostbyname(socket.gethostname())
+    except OSError:
+        if not isMacOS:
+            maybe_print('WARNING: gethostbyname unexpectedly failed. Server IP address is unknown.')
+            return '127.0.0.1'
+
+        # The above can fail apparently randomly on MacOS (https://bugs.python.org/issue35164)
+        # and that has happened to us. This is a workaround:
+        maybe_print('gethostbyname failed due to a known MacOS internal error. Falling back to\nipconfig...')
+        myip = macos_ipconfig_address()
+        if not myip:
+            maybe_print('WARNING: ipconfig could not find a valid en0 or en1 adapter. Server IP address is unknown.')
+            return '127.0.0.1'
+        return myip
+
+
+def launch_url(myip: str, server_token: str) -> str:
+    """The URL that opens quadplay in the browser, with the query options from the command line."""
+    url = 'http://' + myip + ':' + str(args.port)
     if not quad_filepath or quad_filepath[0] != '/': url += '/'
-    url += os.path.join(quad_filepath, 'console/app.html?fastReload=1&token=' + token)
+    url += os.path.join(quad_filepath, 'console/app.html?fastReload=1&token=' + server_token)
 
     if args.nativeapp: url += '&nativeapp=1'
     if not args.noupdatecheck and not args.kiosk:
-        if quadplay_origin == 'development git clone':
-            url += '&update=dev'
-        elif quadplay_origin == 'git clone':
-            url += '&update=git'
-        else:
-            url += '&update=1'
+        update_query_table = {'development git clone': '&update=dev', 'git clone': '&update=git'}
+        url += update_query_table[quadplay_origin] if quadplay_origin in update_query_table else '&update=1'
 
     if args.nosleep:
         url += '&nosleep=1'
@@ -1304,7 +1270,6 @@ def main():
 
     if args.offline:
         url += '&offline=1'
-        
 
     if args.gamepath != '':
         t = args.gamepath
@@ -1313,121 +1278,72 @@ def main():
             if t and not isWindows and t[0] != '/': t = '/' + t
         url += '&game=' + t
 
-    if args.serve:
-        maybe_print('Operating in --serve mode. Your firewall may need to be configured to load on other devices.\n')
-        if isMacOS:
-            maybe_print('Opening macOS firewall settings')
-            os.system('open "x-apple.systempreferences:com.apple.preference.network"')
+    return url + '&quadserver=1'
 
-    url += '&quadserver=1'
 
-    maybe_print('\nServing from:\n\n   ' + url + '\n')
-    
-    # Run from the quadplay path
-    maybe_print('   quad://  = ' + os.path.join(server_root_filepath, quad_filepath))
-    maybe_print('   My games = ' + os.path.join(server_root_filepath, my_games_filepath) + '/')
-    maybe_print('   cwd      = ' + remove_trailing_slash(server_root_filepath))
-    maybe_print('   args     = ' + str(args), '\n')
+def set_unbuffered_terminal():
+    """Make terminal input unbuffered for kbhit(), and restore it at exit."""
+    import termios, atexit
+    stdinFd = sys.stdin.fileno()
+    new_term = termios.tcgetattr(stdinFd)
+    old_term = termios.tcgetattr(stdinFd)
+    def set_normal_term():
+        termios.tcsetattr(stdinFd, termios.TCSAFLUSH, old_term)
 
-    if not args.nativeapp:
-        try:
-            # For kbhit()
-            import msvcrt
-        except ImportError:
-            import termios, atexit, select
-            stdinFd = sys.stdin.fileno()
-            new_term = termios.tcgetattr(stdinFd)
-            old_term = termios.tcgetattr(stdinFd)
-            def set_normal_term():
-                termios.tcsetattr(stdinFd, termios.TCSAFLUSH, old_term)
+    # New terminal setting unbuffered
+    new_term[3] = (new_term[3] & ~termios.ICANON & ~termios.ECHO)
+    termios.tcsetattr(stdinFd, termios.TCSAFLUSH, new_term)
 
-            # New terminal setting unbuffered
-            new_term[3] = (new_term[3] & ~termios.ICANON & ~termios.ECHO)
-            termios.tcsetattr(stdinFd, termios.TCSAFLUSH, new_term)
+    # Support normal-terminal reset at exit
+    atexit.register(set_normal_term)
 
-            # Support normal-terminal reset at exit
-            atexit.register(set_normal_term)
 
-        # Platform independent keyboard key press detection
-        def kbhit():
-            if isWindows:
-                return msvcrt.kbhit()
-            else:
-                dr, dw, de = select.select([sys.stdin], [], [], 0)
-                return dr != []
-
-    httpd = 0
-
-    serverThread = multiprocessing.Process(target=launchServer, args=[token])
-    maybe_print('Starting local server thread...')
-    serverThread.start()
-    time.sleep(1.5)
-
-    if not serverThread.is_alive():
-        print('Could not start quadplay server.')
-        sys.exit(2)
-    else:
-        # Store the token so that other servers can force-quit this one
-        with open(token_absfilepath, 'wt') as file: file.write(token)
-        
-    browser_filepath = None
-    
-    # Try to find Edge, then Chromium if they exist because those
-    # are the fastest quadplay browsers and support extra kiosk
-    # features.
-    if isWindows:
+def find_chromium_browser() -> str | None:
+    """The path of Edge, Chrome, or Brave, in that order, or None. These are the fastest
+    quadplay browsers and support extra kiosk features."""
+    if sys.platform == 'win32':
         import winreg
         for p in ['MSEdgeHTM', 'ChromeHTML', 'BraveHTML']:
             try:
                 command = winreg.QueryValueEx(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, p + "\\shell\\open\\command", 0, winreg.KEY_READ), "")[0]
-                browser_filepath = re.search("\"(.*?)\"", command).group(1)
-                if os.path.exists(browser_filepath):
-                    break
-                else:
-                    browser_filepath = None
-            except:
-                pass
-    else:
-        if isMacOS:
-            browser_list = ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser']
-        else: # Linux
-            browser_list = ['/usr/bin/chromium-browser']
-            
-        for p in browser_list:
-            if os.path.exists(p):
-                browser_filepath = p
-                break
+            except FileNotFoundError:
+                # This browser is not registered
+                continue
+            match = re.search("\"(.*?)\"", command)
+            if match is not None and os.path.exists(match.group(1)):
+                return match.group(1)
+        return None
+
+    if isMacOS:
+        browser_list = ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser']
+    else: # Linux
+        browser_list = ['/usr/bin/chromium-browser']
         
-    # Require quotes around URLs so that the shell does not interpret
-    # "&" in a URL as a shell option to run in another thread
-    #
-    # The --start-fullscreen argument works for Edge and Chrome on
-    # Windows and macOS. There is no direct command line way to launch
-    # Safari or Firefox in fullscreen mode, or to launch in fullscreen
-    # using xdg-open on Linux.
-    
-    browser_command = ''
-    
-    # Monitor the browser and close the server when it exits
-    auto_close_server = False
+    for p in browser_list:
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def browser_launch_command(browser_filepath: str | None, url: str) -> list:
+    """[shell command that opens `url`, True when the server exits with that browser process].
+
+    URLs are quoted so that the shell does not interpret "&" in a URL as a shell option
+    to run in another thread. The --start-fullscreen argument works for Edge and Chrome on
+    Windows and macOS. There is no direct command line way to launch Safari or Firefox in
+    fullscreen mode, or to launch in fullscreen using xdg-open on Linux."""
 
     # We must force a fake user data directory to prevent
     # the chromium script from sharing an existing session, which would cause the
     # call() below to not block: https://askubuntu.com/questions/35392/how-to-launch-a-new-instance-of-google-chrome-from-the-command-line
     # This is also intended to keep processes clear of each other when running multiple instances of quadplay.
-    chromium_nativeapp_args = ' --user-data-dir="' + os.path.join(os.path.expanduser('~'), 'quadplay_session') + '" --no-user-gesture-required '
     quadplay_session = os.path.join(os.path.expanduser('~'), 'quadplay_session')
+    chromium_nativeapp_args = ' --user-data-dir="' + quadplay_session + '" --no-user-gesture-required '
     if not os.path.exists(quadplay_session): os.mkdir(quadplay_session)
 
-    if args.gamepath == '':
-        maybe_print('\nLoading default game. You can supply the URL or local relative path to your game on\nthe command line, for example "tools/quadplay-server foo/mygame", to load it directly.\n')
-
-    if isWindows:
-        if browser_filepath and args.nativeapp:
-            # Use Chrome/Edge if available, in order to present more
-            # as a native app.  On recent Windows 10, we can count on
-            # Edge being present.
-            #
+    fullscreen = ' --start-fullscreen' if args.kiosk else ''
+    if browser_filepath and args.nativeapp:
+        if isWindows:
             # Because of the way that windows CMD processes quotes in
             # the command line, it is necessary to put double quotes
             # around the ENTIRE line as well as around the individual
@@ -1435,43 +1351,47 @@ def main():
             # subprocess.call():
             #
             # https://superuser.com/questions/238810/problem-with-quotes-around-file-names-in-windows-command-shell
-            browser_command = '"' + browser_filepath + '" -app="' + url + '" ' + chromium_nativeapp_args + (' --start-fullscreen' if args.kiosk else '')
-            auto_close_server = True
-        else:
-            browser_command = 'start "quadplay" "' + url + '"' + (' --start-fullscreen' if args.kiosk else '')
+            return ['"' + browser_filepath + '" -app="' + url + '" ' + chromium_nativeapp_args + fullscreen, True]
+        elif isMacOS:
+            return ['"' + browser_filepath + '" ' + chromium_nativeapp_args + ' -app="' + url + '" ' + fullscreen, True]
+        else: # Linux
+            return [browser_filepath + ' -app="' + url + '" ' + chromium_nativeapp_args + fullscreen, True]
+
+    if isWindows:
+        return ['start "quadplay" "' + url + '"' + fullscreen, False]
     elif isMacOS:
-        if browser_filepath and args.nativeapp:
-            auto_close_server = True
-            browser_command = '"' + browser_filepath + '" ' + chromium_nativeapp_args + ' -app="' + url + '" ' + (' --start-fullscreen' if args.kiosk else '')
-        else:
-            browser_command = 'open "' + url + '" ' + (' --args --start-fullscreen' if args.kiosk else '')
+        return ['open "' + url + '" ' + (' --args --start-fullscreen' if args.kiosk else ''), False]
     else: # Linux
-        if browser_filepath and args.nativeapp:
-            browser_command = browser_filepath + ' -app="' + url + '" ' + chromium_nativeapp_args + (' --start-fullscreen' if args.kiosk else '')
-            auto_close_server = True
-        else:
-            browser_command = 'xdg-open "' + url + '"'
+        return ['xdg-open "' + url + '"', False]
 
 
-    
+def start_server_process(server_token: str) -> multiprocessing.Process:
+    """Start launchServer in a process and record the token so that other servers can force-quit this one."""
+    serverThread = multiprocessing.Process(target=launchServer, args=[server_token])
+    maybe_print('Starting local server thread...')
+    serverThread.start()
+    time.sleep(1.5)
+
+    if not serverThread.is_alive():
+        print('Could not start quadplay server.')
+        sys.exit(2)
+
+    with open(token_absfilepath, 'wt') as file: file.write(server_token)
+    return serverThread
+
+
+def wait_for_shutdown(serverThread: multiprocessing.Process, browser_command: str, auto_close_server: bool):
+    """Open the browser and block until the server process exits or, when the server
+    does not close with the browser, the user presses a key."""
     if auto_close_server:
-        # Block until the client terminates, but do so in a way that
-        # we can interrupt if the server self-terminates first on
-        # macOS.
+        # Block until the server terminates. If another browser process is already running
+        # (on Edge Chromium, at least), then the client process may terminate instantly because
+        # it is a zygote, so the server process exits on the explicit quit command that quadplay sends.
         maybe_print('Launching IDE via ' + browser_command)
         client = subprocess.Popen(shlex.split(browser_command), stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL if args.quiet else None)
-
-        # If another browser process is already running (on Edge Chromium, at least), then
-        # the client process may terminate instantly because it is a zygote. Require an explicit 
-        # close message in this case, which quadplay will send to the server.
-        auto_close_with_client = False
-        while (not auto_close_with_client or client.poll() == None) and serverThread.is_alive():
+        while serverThread.is_alive():
             time.sleep(0.2)
-
-        if serverThread.is_alive():
-            maybe_print('Client IDE process auto terminated')
-        else:
-            maybe_print('Server thread auto terminated')
+        maybe_print('Server thread auto terminated')
         
         # Kill the client if it didn't already terminate
         client.terminate()
@@ -1484,11 +1404,48 @@ def main():
         # Wait for key stroke
         maybe_print('\n**Press any key to terminate the server when done**\n')
         while not kbhit() and serverThread.is_alive(): time.sleep(0.25)
+
+
+def main():
+    global token, quadplay_origin
+
+    quadplay_origin = find_quadplay_origin()
+    server_token = "%0.7X" % random.randrange(0, 0x10000000)
+    token = server_token
+
+    if not args.quiet: print_banner()
+
+    maybe_print('_________________________________________________________________________\n')
+    maybe_print('quadplay version ' + installed_quadplay_version['text'] + ' from ' + quadplay_origin + '\n')
+
+    url = launch_url(serve_ip_address() if args.serve else '127.0.0.1', server_token)
+
+    if args.serve:
+        maybe_print('Operating in --serve mode. Your firewall may need to be configured to load on other devices.\n')
+        if isMacOS:
+            maybe_print('Opening macOS firewall settings')
+            os.system('open "x-apple.systempreferences:com.apple.preference.network"')
+
+    maybe_print('\nServing from:\n\n   ' + url + '\n')
+    
+    # Run from the quadplay path
+    maybe_print('   quad://  = ' + os.path.join(server_root_filepath, quad_filepath))
+    maybe_print('   My games = ' + os.path.join(server_root_filepath, my_games_filepath) + '/')
+    maybe_print('   cwd      = ' + remove_trailing_slash(server_root_filepath))
+    maybe_print('   args     = ' + str(args), '\n')
+
+    if not args.nativeapp and sys.platform != 'win32':
+        set_unbuffered_terminal()
+
+    serverThread = start_server_process(server_token)
+
+    if args.gamepath == '':
+        maybe_print('\nLoading default game. You can supply the URL or local relative path to your game on\nthe command line, for example "tools/quadplay-server foo/mygame", to load it directly.\n')
+
+    [browser_command, auto_close_server] = browser_launch_command(find_chromium_browser(), url)
+    wait_for_shutdown(serverThread, browser_command, auto_close_server)
     
     maybe_print('\nShutting down...')
-
-    # Attempt to gracefully shut down
-    if httpd: threading.Thread(target=lambda : httpd.shutdown())
     time.sleep(1)
     serverThread.terminate()
 
@@ -1496,16 +1453,3 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-
-def show_file_in_filesystem(filepath):
-    """Show a file in the system's file explorer.
-    
-    Args:
-        filepath (str): Absolute path to the file to show
-    """
-    if sys.platform == 'darwin':  # macOS
-        subprocess.run(['open', '-R', filepath])
-    elif sys.platform == 'win32':  # Windows
-        subprocess.run(['explorer', '/select,', filepath])
-    else:  # Linux
-        subprocess.run(['xdg-open', os.path.dirname(filepath)])

@@ -334,7 +334,7 @@ def clamp_position(pos):
         mid(-25, pos.y, 25)
     )
 
-    // this gives a little drift so it is dead even when its in the dead area
+    // Let the camera move slightly past the clamp bounds, so it still moves inside the dead area
     return (pos - clamped_pos) / 3 + clamped_pos
 
 

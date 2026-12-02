@@ -192,7 +192,7 @@ function play_sound(sound, volume, pan, pitch, time, rate, loop, stopped) {
     }
 
     // Ensure that the value is a boolean
-    loop = loop ? true : false;
+    loop = Boolean(loop);
     time = time || 0;
     if (pan === undefined) { pan = 0; }
     if (pitch === undefined) { pitch = 1; }
@@ -248,7 +248,7 @@ function stop_audio(handle) {
         handle.$source.state = 'STOPPED';
         handle.$source.resumePositionMs = handle.$source.audioContext.currentTime * 1000 - handle.$source.startTimeMs;
         handle.$source.stop();
-    } catch (e) {
+    } catch {
         // Ignore invalid state error if loading has not succeeded yet
     }
 }
@@ -264,7 +264,12 @@ function stopAllSounds() {
     audioContext.resume();
 
     for (const handle of activeSoundHandleMap.keys()) {
-        try { handle.$source.stop(); } catch (e) {}
+        try {
+            handle.$source.stop();
+        } catch (e) {
+            // A source that never started throws InvalidStateError
+            if (e.name !== 'InvalidStateError') { throw e; }
+        }
     }
     activeSoundHandleMap.clear();
 }

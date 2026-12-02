@@ -91,7 +91,7 @@ def make_view(map):
             size: xy(SCREEN_SIZE),
         },
         
-        // Holds the walk loop when playing
+        // Contains the walk loop sound while playing
         walk_audio: ∅,
 
         // Edge to edge. This number must match the size of 

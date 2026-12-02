@@ -1,10 +1,3 @@
-/// <reference path="node_api.js" />
-/// <reference path="protocol.js" />
-/// <reference path="definitions.js" />
-/// <reference path="game_files.js" />
-/// <reference path="paths.js" />
-/// <reference path="lsp_server.js" />
-/// <reference path="../../console/WorkJSON.js" />
 // Diagnostics of the language server: the compiles of the games of the open files, and the published results. Defines the
 // global `Compile`. Every function takes the server state first. The state has these fields for this module:
 // - documents: Map of URI to the text of an open document
@@ -178,7 +171,7 @@ const Compile = (function () {
         try {
             compile(copy(gameSource), copy(fileContents), false);
         } catch (/** @type {any} */ thrown) {
-            if (thrown !== null && typeof thrown === "object" && !(thrown instanceof Error) && "url" in thrown) {
+            if (thrown !== null && typeof thrown === "object" && "url" in thrown) {
                 return {
                     url: thrown.url,
                     lineNumber: thrown.lineNumber === undefined ? null : thrown.lineNumber,

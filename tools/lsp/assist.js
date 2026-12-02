@@ -1,9 +1,3 @@
-/// <reference path="api_index.js" />
-/// <reference path="calls.js" />
-/// <reference path="definitions.js" />
-/// <reference path="protocol.js" />
-/// <reference path="lsp_server.js" />
-/// <reference path="navigate.js" />
 // Completion, hover, and signature help. Defines the global `Assist`. Each function takes the server state, then the params.
 
 "use strict";

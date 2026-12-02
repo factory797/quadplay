@@ -25,8 +25,8 @@ function entity_inertia(entity, mass) {
         return mass * $square(entity.size.x * scaleX * 0.5);
     } else {
         // Polygon case. Assume the polygon is centered at the object space origin.
-        const numerator = 0;
-        const denominator = 0;
+        let numerator = 0;
+        let denominator = 0;
         const scaleX2 = scaleX * scaleX;
         const scaleY2 = scaleY * scaleY;
         for (let i = 0; i < entity.shape.length; ++i) {
@@ -53,7 +53,7 @@ function entity_mass(entity, recurse = true) {
     let m = entity_area(entity, false) * ((entity.density !== undefined) ? entity.density : 1);
     
     if (recurse && entity.child_array && entity.child_array.length > 0) {
-        for (let child of entity.child_array) {
+        for (const child of entity.child_array) {
             m += entity_mass(child);
         }
     }
@@ -185,8 +185,6 @@ function entity_apply_fluid_force(entity, ws_fluid_vel, fluid_density, A, c_d, e
 
 function entity_apply_impulse(entity, worldImpulse, es_pos) {
     const worldPos = es_pos ? transform_es_to_ws(entity, es_pos) : entity.pos;
-
-    worldPos = worldPos || entity.pos;
     const invMass = 1 / entity_mass(entity);
     entity.vel.x += worldImpulse.x * invMass;
     entity.vel.y += worldImpulse.y * invMass;
@@ -585,7 +583,7 @@ function $entityUpdateFromBody(entity) {
         entity.physics_sleep_state = body.isSleeping ? 'sleeping' : 'awake';
     }
     /*
-    // The physics update would never change these:
+    // These are constant during the physics update:
     entity.density = body.density
     entity.restitution    = body.restitution
     entity.friction       = body.friction
@@ -744,7 +742,7 @@ function physics_simulate(physics, stepFrames) {
             // Force one extra iteration of constraint solving to reconcile
             // what we just did above, so that attached parts are not lagged
             if (it === 0) {
-                let allConstraints = $Physics.Composite.allConstraints(engine.world);
+                const allConstraints = $Physics.Composite.allConstraints(engine.world);
                 
                 $Physics.Constraint.preSolveAll(bodies);
                 for (let i = 0; i < engine.constraintIterations; ++i) {
@@ -853,7 +851,6 @@ function $physics_entity_contacts(physics, entity, region, normal, mask, sensors
     if (mask === 0) { $error('physics_entity_contacts() with mask = 0 will never return anything.'); }
     if (! entity) { $error('physics_entity_contacts() must have a non-nil entity'); }
 
-    const engine = physics.$engine;
     sensors = sensors || 'exclude';
 
     // Look at all contacts for this entity
@@ -1281,191 +1278,120 @@ function physics_attach(physics, type, param) {
 
 
 function draw_physics(physics) {
-    const showSecrets     = false;
-    const awakeColor      = rgb(0.10, 1.0, 0.5);
-    const sleepColor      = rgb(0.05, 0.6, 0.3);
-    const staticColor     = gray(0.8);
-    const contactColor    = rgb(1, 0.93, 0);
-    const sensorColor     = rgb(0.3, 0.7, 1);
-    const newContactColor = rgb(1, 0, 0);
-    const constraintColor = rgb(0.7, 0.5, 1);
-    const secretColor     = rgb(1, 0, 0);
-    const zOffset         = 0.01;
+    const showSecrets = false;
+    const zOffset = 0.01;
+    const colors = {
+        awake: rgb(0.10, 1.0, 0.5), sleep: rgb(0.05, 0.6, 0.3), static: gray(0.8), sensor: rgb(0.3, 0.7, 1),
+        contact: rgb(1, 0.93, 0), newContact: rgb(1, 0, 0), constraint: rgb(0.7, 0.5, 1), secret: rgb(1, 0, 0),
+        netForce: {r: 1.0, g: 1.0, b: 0.0}, force: {r: 0.9, g: 0.9, b: 0.9}, shadow: {r: 0.0, g: 0.0, b: 0.0, a: 0.5}
+    };
 
-    const netForceColor   = {r: 1.0, g: 1.0, b: 0.0};
-    const forceColor      = {r: 0.9, g: 0.9, b: 0.9};
-    const shadowColor     = {r: 0.0, g: 0.0, b: 0.0, a: 0.5};
-    
-    const engine          = physics.$engine;
-    
-    const bodies = $Physics.Composite.allBodies(engine.world);
-    for (let b = 0; b < bodies.length; ++b) {
-        const body = bodies[b];
-        if (! body.entity && ! showSecrets) { continue; }
+    for (const body of $Physics.Composite.allBodies(physics.$engine.world).filter(b => b.entity || showSecrets)) {
+        const entity = body.entity;
+        const color = ! entity ? colors.secret : body.isSensor ? colors.sensor : body.isStatic ? colors.static : body.isSleeping ? colors.sleep : colors.awake;
+        const z = entity ? entity.z + zOffset : 100;
 
-        const color =
-              (! body.entity ? secretColor :
-               (body.isSensor ? sensorColor:
-                (body.isStatic ? staticColor :
-                 (body.isSleeping ? sleepColor :
-                  awakeColor))));
-
-        const z = body.entity ? body.entity.z + zOffset : 100;
-
-        for (let p = 0; p < body.parts.length; ++p) {
-            const part = body.parts[p];
-            const C = $Math.cos(part.angle);
-            const S = $Math.sin(part.angle);
-
+        for (const part of body.parts) {
             let r = 4;
             if (body.circleRadius) {
                 draw_disk(part.position, part.circleRadius, undefined, color, z);
                 r = $Math.min(r, part.circleRadius - 2);
             } else {
-                const V = part.vertices[0];
-                draw_line(last_value(part.vertices), V, color, z);
-                let maxR2 = magnitude_squared(V.x - part.position.x, V.y - part.position.y);
-                for (let i = 1; i < part.vertices.length; ++i) {
-                    const V = part.vertices[i];
-                    maxR2 = $Math.max(magnitude_squared(V.x - part.position.x, V.y - part.position.y), maxR2);
-                    draw_line(part.vertices[i - 1], V, color, z);
-                }
-                r = $Math.min($Math.sqrt(maxR2) - 2, r);
+                const vertices = part.vertices;
+                vertices.forEach((V, i) => draw_line(vertices[(i || vertices.length) - 1], V, color, z));
+                r = $Math.min($Math.sqrt($Math.max(...vertices.map(V => magnitude_squared(V.x - part.position.x, V.y - part.position.y)))) - 2, r);
             }
-            
+
             // Axes
-            const axis = xy(r * C, r * S);
-            draw_line($objectSub(part.position, axis), $objectAdd(part.position, axis), color, z);
-            let temp = axis.x; axis.x = -axis.y; axis.y = temp;
-            draw_line($objectSub(part.position, axis), $objectAdd(part.position, axis), color, z);          
+            const C = $Math.cos(part.angle), S = $Math.sin(part.angle);
+            for (const axis of [xy(r * C, r * S), xy(-r * S, r * C)]) {
+                draw_line($objectSub(part.position, axis), $objectAdd(part.position, axis), color, z);
+            }
         }
 
-        if (body.entity) {
+        if (entity) {
             // Visualize individual forces and then erase the debugging data
-            const scale = 1 / $zoom(z);
             // TODO: compute a good scale by looking at all forces in recent history
-            const forceScale = 700 * scale;
-            const torqueScale = 0.2;
+            const forceScale = 700 * (1 / $zoom(z));
+            const forceArray = entity.$physicsVisualization.force_array;
 
-            for (let vis of body.entity.$physicsVisualization.force_array) {                
-                // Skip zero forces
-                if ($Math.hypot(vis.force.x, vis.force.y) < 0.0001) { continue; }
-
-                $debug_draw_arrow(vis.pos, vis.force, "F", vis.label, forceColor, shadowColor, z, forceScale);
-                
+            // Skip zero forces
+            for (const vis of forceArray.filter(f => ! ($Math.hypot(f.force.x, f.force.y) < 0.0001))) {
+                $debug_draw_arrow(vis.pos, vis.force, "F", vis.label, colors.force, colors.shadow, z, forceScale);
             } // for each force
 
-            body.entity.$physicsVisualization.force_array.length = 0;
+            forceArray.length = 0;
 
             // Visualize net force and torque
-            if (XY_MAGNITUDE(body.entity.force) > 0.00001) { 
-                $debug_draw_arrow(body.entity.pos, body.entity.force, "F", "NET", netForceColor, shadowColor, z, forceScale);
+            if (XY_MAGNITUDE(entity.force) > 0.00001) {
+                $debug_draw_arrow(entity.pos, entity.force, "F", "NET", colors.netForce, colors.shadow, z, forceScale);
             }
-            
-            if ($Math.abs(body.entity.torque) > 0.00001) {
-                $debug_draw_arrow_arc(body.entity.pos, body.entity.angle, body.entity.angle + body.entity.torque * torqueScale, "τ", "NET", netForceColor, shadowColor, z, 0.5 * max_value($objectMul(body.entity.size, body.entity.scale)));
+            if ($Math.abs(entity.torque) > 0.00001) {
+                $debug_draw_arrow_arc(entity.pos, entity.angle, entity.angle + entity.torque * 0.2, "τ", "NET", colors.netForce, colors.shadow, z, 0.5 * max_value($objectMul(entity.size, entity.scale)));
             }
         } // if entity
-        
     } // bodies
 
-    const weldTri = [xy(0, 5), xy(4.330127018922194, -2.5), xy(-4.330127018922194, -2.5)];
-    const constraints = $Physics.Composite.allConstraints(engine.world);
-    for (let c = 0; c < constraints.length; ++c) {
-        const constraint = constraints[c];
-        const attachment = constraint.attachment;
-
-        // Not a renderable constraint
-        if (! attachment && ! showSecrets) { continue; }
-        
+    // Not a renderable constraint
+    for (const constraint of $Physics.Composite.allConstraints(physics.$engine.world).filter(c => c.attachment || showSecrets)) {
+        const {attachment, bodyA, bodyB} = constraint;
         const type = attachment ? attachment.type : '';
-
-        let pointA = constraint.pointA;
-        let pointB = constraint.pointB;
-        let zA = -Infinity, zB = -Infinity;
-        
-        if (constraint.bodyA) {
-            pointA = $objectAdd(pointA, constraint.bodyA.position);
-            zA = attachment ? constraint.bodyA.entity.z : 100;
-        }
-        
-        if (constraint.bodyB) {
-            pointB = $objectAdd(pointB, constraint.bodyB.position);
-            zB = attachment ? constraint.bodyB.entity.z : 100;
-        }
-        const z = $Math.max(zA, zB) + zOffset;
-
-        const color = attachment ? constraintColor : secretColor;
+        const color = attachment ? colors.constraint : colors.secret;
+        const pointA = bodyA ? $objectAdd(constraint.pointA, bodyA.position) : constraint.pointA;
+        const pointB = bodyB ? $objectAdd(constraint.pointB, bodyB.position) : constraint.pointB;
+        const z = $Math.max(...[bodyA, bodyB].map(b => b ? (attachment ? b.entity.z : 100) : -Infinity)) + zOffset;
 
         // Line part
-        if (type === 'spring') {
-            // Choose the number of bends based on the rest length,
-            // and then stretch
-            const longAxis = $objectSub(pointB, pointA);
-            const crossAxis = $objectMul(xy(-longAxis.y, longAxis.x),
-                                         $clamp(8 - $Math.pow(constraint.stiffness, 0.1) * 8, 1, 7) / magnitude(longAxis));
-            const numBends = $Math.ceil(attachment.length / 2.5);
-            let prev = pointA;
-            for (let i = 1; i < numBends; ++i) {
-                const end = (i === 1 || i === numBends - 1);
-                const u = (end ? i + 0.5 : i) / numBends;
-                const v = end ? 0 : (2 * (i & 1) - 1);
-                const curr = $objectAdd(pointA,
-                                        $objectAdd($objectMul(longAxis, u),
-                                                   $objectMul(crossAxis, v))); 
-                draw_line(prev, curr, color, z);
-                prev = curr;
-            }
-            draw_line(prev, pointB, color, z);
-        } else {
-            // Line between the two points for a rod, rope, or other
-            // constraint where the points may be separated
-            draw_line(pointA, pointB, color, z);
-        }
-        
-        if (type === 'weld') {
-            // Show a triangle to indicate that this attachment is rigid
-            draw_poly(weldTri, color, undefined, pointB, constraint.bodyB.angle, undefined, z);
-        } else if (type === 'pin') {
+        // Line between the two points for a rod, rope, or other
+        // constraint where the points may be separated
+        const points = [pointA, ...(type === 'spring' ? $springBends(constraint, pointA, pointB) : []), pointB];
+        points.slice(1).forEach((P, i) => draw_line(points[i], P, color, z));
+
+        const disks = {
+            weld: [],
             // Show one disk
-            draw_disk(pointA, 3, color, undefined, z);
-        } else if (type === 'torsion_spring') {
+            pin: [[pointA, 3, color]],
             // Show the coils
-            draw_disk(pointA, 1, undefined, color, z);
-            draw_disk(pointA, 3, undefined, color, z);
-            draw_disk(pointA, 4, undefined, color, z);            
-        } else {
-            // Show the two disks
-            draw_disk(pointA, 3, undefined, color, z);
-            draw_disk(pointB, 2.5, color, undefined, z);
-        }
+            torsion_spring: [[pointA, 1, undefined, color], [pointA, 3, undefined, color], [pointA, 4, undefined, color]]
+        }[type] || [[pointA, 3, undefined, color], [pointB, 2.5, color]]; // Show the two disks
+        for (const [P, radius, fill, outline] of disks) { draw_disk(P, radius, fill, outline, z); }
+
+        // Show a triangle to indicate that this attachment is rigid
+        if (type === 'weld') { draw_poly([xy(0, 5), xy(4.330127018922194, -2.5), xy(-4.330127018922194, -2.5)], color, undefined, pointB, bodyB.angle, undefined, z); }
     }
 
     // For contacts, do not iterate over physics.pairs.list, as that
     // is the potentially O(n^2) cache of all pairs ever created and
     // most of them may not be active.
 
-    const contactBox = xy(3, 3);
-    for (const [body0, map] of physics.$entityContactMap) {
-        for (const [body1, contact] of map) {
-            // Draw each only once, for the body with the lower ID
-            if (body0.id < body1.id) {
-                const z = $Math.max(contact.entityA.z, contact.entityB.z) + zOffset;
-                draw_rect(contact.point0, contactBox, contactColor, undefined, 0, z);
-                if (contact.point1) { draw_rect(contact.point1, contactBox, contactColor, undefined, 0, z); }
-            }
-        }
-    }
+    // Draw each only once, for the body with the lower ID
+    const contacts = [...physics.$entityContactMap].flatMap(([body0, map]) =>
+        [...map].filter(([body1]) => body0.id < body1.id).map(([, contact]) => [contact, 3, colors.contact]));
 
-    const newContactBox = xy(7, 7);
-    for (let c = 0; c < physics.$newContactArray.length; ++c) {
-        const contact = physics.$newContactArray[c];
+    // Size based on penetration
+    for (const contact of physics.$newContactArray) { contacts.push([contact, $clamp(1 + contact.depth * 2, 1, 10), colors.newContact]); }
+
+    for (const [contact, size, color] of contacts) {
         const z = $Math.max(contact.entityA.z, contact.entityB.z) + zOffset;
-
-        // Size based on penetration
-        newContactBox.x = newContactBox.y = $clamp(1 + contact.depth * 2, 1, 10);
-        
-        draw_rect(contact.point0, newContactBox, newContactColor, undefined, 0, z);
-        if (contact.point1) { draw_rect(contact.point1, newContactBox, newContactColor, undefined, 0, z); }
+        draw_rect(contact.point0, xy(size, size), color, undefined, 0, z);
+        if (contact.point1) { draw_rect(contact.point1, xy(size, size), color, undefined, 0, z); }
     }
+}
+
+
+// Points strictly between the end points of a spring polyline
+function $springBends(constraint, pointA, pointB) {
+    // Choose the number of bends based on the rest length,
+    // and then stretch
+    const longAxis = $objectSub(pointB, pointA);
+    const crossAxis = $objectMul(xy(-longAxis.y, longAxis.x), $clamp(8 - $Math.pow(constraint.stiffness, 0.1) * 8, 1, 7) / magnitude(longAxis));
+    const numBends = $Math.ceil(constraint.attachment.length / 2.5);
+    const points = [];
+    for (let i = 1; i < numBends; ++i) {
+        const end = (i === 1 || i === numBends - 1);
+        const u = (end ? i + 0.5 : i) / numBends;
+        const v = end ? 0 : (2 * (i & 1) - 1);
+        points.push($objectAdd(pointA, $objectAdd($objectMul(longAxis, u), $objectMul(crossAxis, v))));
+    }
+    return points;
 }

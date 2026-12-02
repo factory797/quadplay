@@ -1,9 +1,3 @@
-/// <reference path="calls.js" />
-/// <reference path="browser_globals.js" />
-/// <reference path="../../console/WorkJSON.js" />
-/// <reference path="../../console/vendor/vectorify.js" />
-/// <reference path="../../console/quadplay-load.js" />
-/// <reference path="../../console/pyxlscript-compiler.js" />
 // Scanner for the names that a game declares. Defines the global `Definitions`.
 // `scan(url, text, identifier)` returns one entry per declared name:
 // {name, kind, file, line, character, scope, end_line?, fields?}. `identifier` comes from `identifierRegex()`.

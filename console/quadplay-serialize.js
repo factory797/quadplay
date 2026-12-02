@@ -17,6 +17,10 @@ function quadplaySerializeTransform(value) {
         return [value.name, 'API'];
     }
 
+    if (value === undefined || value === null) {
+        return [value];
+    }
+
     switch (value.$type) {
     case undefined:
         return [value];
@@ -35,7 +39,7 @@ function quadplaySerializeTransform(value) {
 
     case 'spritesheet':
         return [{
-            name: value.$spritesheet,
+            name: value.$name,
         }, 'spritesheet'];
         
     default:
@@ -63,7 +67,7 @@ function quadplaySerializeUntransform(encoded, custom_type) {
         return encoded;
 
     case 'API':
-        return QRuntime[encoded.name];
+        return QRuntime[encoded];
 
     case 'font':
         return getByName(fontArray, encoded.name);

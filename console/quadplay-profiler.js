@@ -112,7 +112,7 @@ Profiler.prototype.endFrame = function(newPhysicsTime, newGraphicsTime, newLogic
     const grossComputeTime = this.now() - this.currentFrameStartTime;
     this.physicsAccumTime += newPhysicsTime;
 
-    let newLogicTime = grossComputeTime - newPhysicsTime;
+    const newLogicTime = grossComputeTime - newPhysicsTime;
 
     // Estimate 8% plus measured time is spent on graphics draw call
     // submission
@@ -130,7 +130,6 @@ Profiler.prototype.endFrame = function(newPhysicsTime, newGraphicsTime, newLogic
 
     const intervalEndTime = this.now();
     // Update the counters
-    let cpuGraphicsTime;
     {
         const N = this.framesThisInterval;
         const frameTime = (intervalEndTime - this.intervalStartTime) / N;
@@ -139,9 +138,9 @@ Profiler.prototype.endFrame = function(newPhysicsTime, newGraphicsTime, newLogic
         // The graphics time is the actual time spent there, which takes
         // the reduced refresh rate into account because the accumulator
         // will receive zero new time above in certain frames.
-        let graphicsTime = this.graphicsAccumTime / N;
-        let physicsTime  = this.physicsAccumTime / N;
-        let logicTime    = this.logicAccumTime / N;
+        const graphicsTime = this.graphicsAccumTime / N;
+        const physicsTime  = this.physicsAccumTime / N;
+        const logicTime    = this.logicAccumTime / N;
         
         this.smoothLogicTime.update(logicTime, N);
         this.smoothPhysicsTime.update(physicsTime, N);
@@ -204,12 +203,10 @@ Profiler.prototype.endFrame = function(newPhysicsTime, newGraphicsTime, newLogic
 
         console.assert(! isNaN(frameTime));
         // Estimates of the best frame time we might hit if graphicsPeriod changes
-        let minAchievableTime, expectedTimeAtLowerFramerate, expectedTimeAtCurrentFramerate, expectedTimeAtHigherFramerate;
-
-        minAchievableTime              = Math.max(fixedCPUTime + variableCPUTime * G / maxG, variableGPUTime * G / maxG);
-        expectedTimeAtLowerFramerate   = Math.max(fixedCPUTime + variableCPUTime * G / (G + 1), variableGPUTime * G / (G + 1));
-        expectedTimeAtCurrentFramerate = Math.max(fixedCPUTime + variableCPUTime, variableGPUTime);
-        expectedTimeAtHigherFramerate  = Math.max(fixedCPUTime + variableCPUTime * G / Math.max(G - 1, 0.5), variableGPUTime * G / Math.max(G - 1, 0.5));
+        const minAchievableTime              = Math.max(fixedCPUTime + variableCPUTime * G / maxG, variableGPUTime * G / maxG);
+        const expectedTimeAtLowerFramerate   = Math.max(fixedCPUTime + variableCPUTime * G / (G + 1), variableGPUTime * G / (G + 1));
+        const expectedTimeAtCurrentFramerate = Math.max(fixedCPUTime + variableCPUTime, variableGPUTime);
+        const expectedTimeAtHigherFramerate  = Math.max(fixedCPUTime + variableCPUTime * G / Math.max(G - 1, 0.5), variableGPUTime * G / Math.max(G - 1, 0.5));
 
         let newG = G;
 

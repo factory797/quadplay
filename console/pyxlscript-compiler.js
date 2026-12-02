@@ -10,8 +10,20 @@ const PARSER_SUPPORTS_OBJECT_SPREAD = true;
 const unprotectQuotedStrings = WorkJSON.unprotectQuotedStrings;
 const protectQuotedStrings = WorkJSON.protectQuotedStrings;
 
-function makeError(msg, srcLine) {
-    return {lineNumber: (srcLine + 1), message: msg};
+/* Compiler diagnostic carrying the source position for the IDE. lineNumber
+   is 1-based. Without url the IDE reports the error as internal to
+   quadplay; compile() attaches url once the source file is known. */
+function makeErrorAt(msg, lineNumber, url) {
+    // Callers forward caught values, which may already be errors
+    const e = new Error(msg instanceof Error ? msg.message : msg);
+    e.lineNumber = lineNumber;
+    if (url !== undefined) { e.url = url; }
+    return e;
+}
+
+/* srcLine is the 0-based line index */
+function makeError(msg, srcLine, url) {
+    return makeErrorAt(msg, srcLine + 1, url);
 }
 
 String.prototype.rtrim = function() {
@@ -30,7 +42,7 @@ function findMatchingParen(str, i, direction, open = '(', close = ')') {
         case close: stack -= direction; break;
         }
         if (i === str.length || i === -1) {
-            throw 'Missing matching parenthesis';
+            throw new Error('Missing matching parenthesis');
         }
     } // for
     
@@ -69,7 +81,7 @@ function nextInstance(str, c, j, d) {
         } else if (x in match) {
             --stack;
             if (--count[match[x]] < 0) {
-                throw "Unbalanced parens while looking for '" + c + "'";
+                throw new Error("Unbalanced parens while looking for '" + c + "'");
             }
         } else if ((x === c) && (stack === 0)) {
             return j;
@@ -91,6 +103,190 @@ const titleRegex = RegExp(String.raw`^[ ]*[\$_A-Z]${identifierPattern}[ ]*\n(?:=
 
 // for WITH statements
 const withIdentifierListRegex = RegExp('^[ \\t]*(' + identifierPattern + '[ \\t]*(?:,[ \\t]*' + identifierPattern + '[ \\t]*)*)∊(.*)$');
+
+const fraction = Object.freeze({
+    '½':'(1/2)',
+    '⅓':'(1/3)',
+    '⅔':'(2/3)',
+    '¼':'(1/4)',
+    '¾':'(3/4)',
+    '⅕':'(1/5)',
+    '⅖':'(2/5)',
+    '⅗':'(3/5)',
+    '⅘':'(4/5)',
+    '⅙':'(1/6)',
+    '⅐':'(1/7)',
+    '⅛':'(1/8)',
+    '⅑':'(1/9)',
+    '⅒':'(1/10)'
+});
+
+
+const subscriptToNormal = Object.freeze({
+    '₊':'+',
+    '₋':'-',
+    '₀':'0',
+    '₁':'1',
+    '₂':'2',
+    '₃':'3',
+    '₄':'4',
+    '₅':'5',
+    '₆':'6',
+    '₇':'7',
+    '₈':'8',
+    '₉':'9',
+    'ₐ':' a ',
+    'ᵦ':' β ',
+    'ᵢ':' i ',
+    'ⱼ':' j ',
+    'ₓ':' x ',
+    'ᵤ':' u ',
+    'ₖ':' k ',
+    'ₙ':' n ',
+    '₍':'(',
+    '₎':')'    
+});
+
+const superscriptToNormal = Object.freeze({
+    '⁺':'+',
+    '⁻':'-',
+    '⁰':'0',
+    '¹':'1',
+    '²':'2',
+    '³':'3',
+    '⁴':'4',
+    '⁵':'5',
+    '⁶':'6',
+    '⁷':'7',
+    '⁸':'8',
+    '⁹':'9',
+    'ᵃ':' a ',
+    'ᵝ':' β ',
+    'ⁱ':' i ',
+    'ʲ':' j ',
+    'ˣ':' x ',
+    'ʸ':' y ',
+    'ᶻ':' z ',
+    'ᵘ':' u ',
+    'ᵏ':' k ',
+    'ⁿ':' n ',
+    'ᵈ':' d ',
+    'ᵉ':' e ',
+    'ʰ':' h ',
+    'ᵐ':' m ',
+    'ᵒ':' o ',
+    'ʳ':' r ',
+    'ˢ':' s ',
+    'ᵗ':' t ',
+    '⁽':'(',
+    '⁾':')'});
+
+const resetAnimationSource = `
+///////////////////////////////////////////////////////////////////////////////////
+// Warm the jit by hitting all of the key sprite cases and randomizing parameters so that
+// the jit doesn't over specialize (needed on Safari to prevent compilation stutters)
+reset_transform()
+reset_camera()
+
+for (let i = 0; i < 150; ++i) {
+   // Alpha cases (the regular nontransformed alpha case is handled automatically by drawing the visible logo)
+   draw_sprite({sprite: $quadplayLogoSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + random(), SCREEN_SIZE.y * 0.5 + random()),
+       opacity: random(), z: random() - 100, angle: random(), scale: {x: random(), y: random()}, override_color: rgba(random(), random(), random(), random())});
+   draw_sprite({sprite: $quadplayLogoSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + random(), SCREEN_SIZE.y * 0.5 + random()),
+       opacity: random(), z: random() - 100});
+
+   // No-alpha cases (the regular nontransformed alpha case is handled automatically by drawing the visible logo)
+   draw_sprite({sprite: $opaqueSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + random(), SCREEN_SIZE.y * 0.5 + random()),
+       opacity: random(), z: random() - 100, angle: random(), scale: {x: random(), y: random()}, override_color: rgba(random(), random(), random(), random())});
+   draw_sprite({sprite: $opaqueSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + random(), SCREEN_SIZE.y * 0.5 + random()),
+       opacity: random(), z: random() - 100});
+   draw_sprite({sprite: $opaqueSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + random(), SCREEN_SIZE.y * 0.5 + random()), z: random() - 100});
+}
+
+// Hide the warmup sprites
+draw_corner_rect({x: 0, y: 0}, SCREEN_SIZE, rgb(0,0,0), undefined, -1);
+
+///////////////////////////////////////////////////////////////////////////////////
+// Reset animation
+function $play_start_animation() {
+   if ($numStartAnimationFrames <= 0) {       
+       $start_program();
+       return; 
+   }
+
+   // Fade in at the start
+   const fadeLen = 13;
+
+   // Hold black at the end
+   const holdLen = $numStartAnimationFrames > 100 ? 47 : 8;
+
+   // Middle section of dots animation
+   const midLen = $numStartAnimationFrames - fadeLen - holdLen;
+
+   let frame = mode_frames;
+
+   // Check for user input to skip animation
+   if (any_button_press() || touch.a) {
+       $start_program();
+       return;
+   }
+
+   // flash at start
+   if (frame < fadeLen) {
+      if (${useIDE}) {
+         set_background(gray(max(0, 0.75 - frame / (fadeLen - 1))));
+      } else {
+         set_background(gray(0));
+      }
+      return;
+   }
+   frame -= fadeLen;
+
+   if (frame < midLen) {
+      const k = frame;
+      const fade = min(96, midLen / 2);
+      set_background(gray(0));
+      const gradient = [rgb(1, 0.7333333333333333, 0.8666666666666667), rgb(1, 0.6666666666666666, 0.8), rgb(1, 0.26666666666666666, 0.5333333333333333), rgb(1, 0.26666666666666666, 0.5333333333333333), rgb(1, 0.26666666666666666, 0.5333333333333333), rgb(0.9333333333333333, 0.3333333333333333, 0.6), rgb(0.8666666666666667, 0.3333333333333333, 0.6), rgb(0.8, 0.4, 0.6666666666666666), rgb(0.6666666666666666, 0.4666666666666667, 0.7333333333333333), rgb(0.6, 0.4666666666666667, 0.7333333333333333), rgb(0.4666666666666667, 0.5333333333333333, 0.7333333333333333), rgb(0.4, 0.6, 0.8), rgb(0.3333333333333333, 0.6, 0.8), rgb(0.26666666666666666, 0.6666666666666666, 0.8666666666666667), rgb(0.6, 0.7333333333333333, 0.8666666666666667), rgb(0.8, 0.8666666666666667, 0.9333333333333333)];
+      const N = size(gradient);
+
+      // fade
+      let v = 0;
+      if (k < fade) { 
+         v = k / fade;
+      } else if (k < midLen - fade) {
+         v = 1;
+      } else {
+         v = (midLen - k) / fade;
+      }
+
+      const vDot = $Math.max(0, v - 0.2) / (1.0 - 0.2);
+
+      // dots
+      const w = $SCREEN_WIDTH >> 1, h = $SCREEN_HEIGHT >> 1;
+      const tmp = {r: 0, g: 0, b: 0};
+      for (let i = 0; i < 16000; ++i) {
+         const x = random(), y = random();
+         const c = gradient[$Math.min((y * (N - 1) + 3 * random()) >> 0, N - 1)];
+         RGB_MUL(c, vDot, tmp);
+         draw_point(xy($Math.floor(w * x) * 2, $Math.floor(h * y) * 2), tmp);
+      }
+
+      draw_sprite({sprite: $quadplayLogoSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + 0.5, SCREEN_SIZE.y * 0.5 + 0.5), opacity: $Math.min(1, 2 * v)})
+      return;
+   }
+   frame -= midLen;
+
+   // Hold black frames before going into the game
+   if (frame < holdLen) {
+      return;
+   }
+   frame -= holdLen;
+
+   // Done! 
+   $start_program();
+}
+$play_start_animation.active = true;
+`;
 
 
 function legalIdentifier(id) {
@@ -130,7 +326,7 @@ function processWithHeader(test) {
     // match[2] = object expression
 
     if (! match) {
-        throw 'Incorrect WITH statement syntax';        
+        throw new Error('Incorrect WITH statement syntax');
     }
     
     const expr = match[2].trim();
@@ -140,8 +336,6 @@ function processWithHeader(test) {
     const varDescriptorArray = varArray.map(function (vari) { return gensym(vari + 'Descriptor'); });
 
     const result = [];
-    
-    const index = gensym('index');
     result[0] = `{ let ${obj} = (${expr})`;
     for (let i = 0; i < varArray.length; ++i) {
         result[0] += `, ${varArray[i]} = ${obj}.${varArray[i]}`;
@@ -189,6 +383,7 @@ function processForTest(test) {
     // override if found
     let key = gensym('key');
     test = test.replace(RegExp('\\s+at\\s+(' + identifierPattern + ')\\s*∊'), function (match, keyName) {
+        void match;
         key = keyName;
         return ' ∊';
     });
@@ -243,8 +438,8 @@ function processForTest(test) {
     
     // Look for ≤ or < expressions, but skip over pairs of parens
     const j = nextInstance(test, '<', 0, '≤');
-    if (j === -1) { throw 'No < or ≤ found in FOR loop declaration'; }
-    var op = (test[j] === '≤') ? '<=' : '<';
+    if (j === -1) { throw new Error('No < or ≤ found in FOR loop declaration'); }
+    let op = (test[j] === '≤') ? '<=' : '<';
     
     const k = nextInstance(test, '<', j + 1, '≤');
     let identifier, initExpr, endExpr;
@@ -270,7 +465,7 @@ function processForTest(test) {
         endExpr = test.substring(k + 1).trim();
     }
 
-    if (! legalIdentifier(identifier)) { throw 'Illegal FOR-loop variable syntax'; }
+    if (! legalIdentifier(identifier)) { throw new Error('Illegal FOR-loop variable syntax'); }
     const iterator = gensym(identifier);
     const endVar = gensym('end');
     return [`for (let ${iterator} = ${initExpr}, ${endVar} = ${endExpr}; ${iterator} ${op} ${endVar}; ++${iterator}) ${before} let ${identifier} = ${iterator};`, after];
@@ -286,7 +481,7 @@ function processForTest(test) {
 */
 function processLine(line, inFunction, stringProtectionMap) {
     let next = '';
-    let separatorIndex = line.indexOf(';')
+    const separatorIndex = line.indexOf(';')
     if (separatorIndex > 0) {
         // Separate the next statement out
         next = line.substring(separatorIndex + 1).trim();
@@ -301,13 +496,14 @@ function processLine(line, inFunction, stringProtectionMap) {
     let match;
     if (match = line.match(/^(\s*)(for|if|(?:else[ \t]+if)|else|while|until|with|def|local)(\b.*)/)) {
         // line is a control flow-affecting expresion
-        let before = match[1], type = match[2], rest = match[3].trim() + '; ' + next;
+        const before = match[1], rest = match[3].trim() + '; ' + next;
+        let type = match[2];
 
         if (type === 'def') {
             match = rest.match(/\s*([^\( \n\t]+)?\s*\((.*?)\)[ \t]*:(.*)/);
 
-            if (! match) { throw 'Ill-formed single-line function definition'; }
-            let name = match[1];
+            if (! match) { throw new Error('Ill-formed single-line function definition'); }
+            const name = match[1];
             let args = match[2] || '';
             let body = match[3];
 
@@ -323,9 +519,9 @@ function processLine(line, inFunction, stringProtectionMap) {
         } else {
             
             // Read the test expression
-            let end = nextInstance(rest, ':');
-            if (end === -1) { throw 'Missing : after single-line "' + type + '".'; }
-            let test = rest.substring(0, end);
+            const end = nextInstance(rest, ':');
+            if (end === -1) { throw new Error('Missing : after single-line "' + type + '".'); }
+            const test = rest.substring(0, end);
             let prefix = '', suffix = '}';
 
             switch (type) {
@@ -372,10 +568,10 @@ function processLine(line, inFunction, stringProtectionMap) {
         } // if control flow block
     } else if (match = line.match(/^(\s*)(preserving_transform\s*:)(.*)/)) {
         // line is a control flow-affecting expresion
-        let before = match[1], type = match[2], rest = match[3].trim() + '; ' + next;
+        const before = match[1], type = match[2], rest = match[3].trim() + '; ' + next;
 
-        let end = nextInstance(rest, ':');
-        if (end === -1) { throw 'Missing : after single-line "' + type + '".'; }
+        const end = nextInstance(rest, ':');
+        if (end === -1) { throw new Error('Missing : after single-line "' + type + '".'); }
 
         return before + 'try { $pushGraphicsState(); ' +
             processLine(rest.substring(end + 1), inFunction, stringProtectionMap) + '; } finally { $popGraphicsState(); }';
@@ -383,13 +579,11 @@ function processLine(line, inFunction, stringProtectionMap) {
     } else if (match = line.match(/^(\s*)(let|const)\s+(.*)/)) {
 
         // match let or const
-        let before = match[1];
-        let type   = match[2];
-        let rest   = match[3];
+        const before = match[1];
+        const type   = match[2];
+        const rest   = match[3];
 
-        if ((type === 'let') || (type === 'const')) {
-            return before + type + ' ' + rest + ((next !== '') ? '; ' + processLine(next, inFunction, stringProtectionMap) : ';');
-        }
+        return before + type + ' ' + rest + ((next !== '') ? '; ' + processLine(next, inFunction, stringProtectionMap) : ';');
 
     } else if (match = line.match(/^(\s*)(debug_watch|debug_print)\s*(\(.+)/)) {
         const before = match[1];
@@ -397,7 +591,7 @@ function processLine(line, inFunction, stringProtectionMap) {
         const rest = match[3];
         const closeIndex = findMatchingParen(rest, 0, +1);
 
-        let watchExpr = rest.substring(1, closeIndex - 1);
+        const watchExpr = rest.substring(1, closeIndex - 1);
         let message = unprotectQuotedStrings(watchExpr, stringProtectionMap);
         
         // The strings inside of watchExpr are protected, so we have
@@ -469,6 +663,7 @@ function processDefaultArgSyntax(args) {
 /* Converts #.... to rgb, rgba, or gray function calls */
 function replaceHexColors(src) {
     return src.replace(/#([0-9a-fA-F]+)/g, function (match, str) {
+        void match;
         const color = parseHexColor(str);
            
         if (str.length === 3 || str.length === 1 || str.length === 6) {
@@ -528,7 +723,7 @@ function processBlock(lineArray, startLineIndex, inFunction, internalMode, strin
     // Indentation of the previous block. Only used for indentation
     // error checking. The previous line kicked off processing of this
     // block, so it must have code on it.
-    let prevBlockIndent = startLineIndex < 1 ? 0 :
+    const prevBlockIndent = startLineIndex < 1 ? 0 :
         lineArray[startLineIndex - 1].search(/\S/);
     
     // Indentation index of the previous line, indentation index of
@@ -540,7 +735,7 @@ function processBlock(lineArray, startLineIndex, inFunction, internalMode, strin
     for (i = startLineIndex; i < lineArray.length; ++i) {
         // Trim right whitespace
         lineArray[i] = lineArray[i].rtrim();
-        let indent = lineArray[i].search(/\S/);
+        const indent = lineArray[i].search(/\S/);
         
         // Ignore empty lines
         if (indent < 0) { continue; }
@@ -568,7 +763,7 @@ function processBlock(lineArray, startLineIndex, inFunction, internalMode, strin
         // See if the next non-empty line is not indented more than this one
         let singleLine = true;
         for (let j = i + 1; j < lineArray.length; ++j) {
-            let nextIndent = lineArray[j].search(/\S/);
+            const nextIndent = lineArray[j].search(/\S/);
             if (nextIndent >= 0) {
                 singleLine = (nextIndent <= indent);
                 break;
@@ -586,8 +781,9 @@ function processBlock(lineArray, startLineIndex, inFunction, internalMode, strin
             
         } else if (match = lineArray[i].match(RegExp('^(\\s*)def\\s+(\\$?' + identifierPattern + ')\\s*\\((.*)\\)[ \t]*([a-zA-Z_]*)[ \t]*:\\s*$'))) {
             // DEF
-            let prefix = match[1], name = match[2], args = match[3] || '', modifier = match[4] || '';
-            let end = processBlock(lineArray, i + 1, true, internalMode, stringProtectionMap) - 1;
+            const prefix = match[1], name = match[2], modifier = match[4] || '';
+            let args = match[3] || '';
+            const end = processBlock(lineArray, i + 1, true, internalMode, stringProtectionMap) - 1;
 
             // Rewrite args for default values
             args = processDefaultArgSyntax(args);
@@ -608,7 +804,7 @@ function processBlock(lineArray, startLineIndex, inFunction, internalMode, strin
         } else if (match = lineArray[i].match(/^(\s*)with\s+\(?(.+∊.+)\)?[ \t]*:[ \t]*$/)) {
             // WITH
             
-            let prefix = match[1];
+            const prefix = match[1];
             let result;
             try {
                 result = processWithHeader(match[2]);
@@ -622,7 +818,7 @@ function processBlock(lineArray, startLineIndex, inFunction, internalMode, strin
         } else if (match = lineArray[i].match(/^(\s*)local[ \t]*:[ \t]*$/)) {
             // LOCAL
             
-            let prefix = match[1];
+            const prefix = match[1];
             lineArray[i] = prefix + '{';
             i = processBlock(lineArray, i + 1, inFunction, internalMode, stringProtectionMap) - 1;
             lineArray[i] += '}';
@@ -630,15 +826,15 @@ function processBlock(lineArray, startLineIndex, inFunction, internalMode, strin
         } else if (match = lineArray[i].match(/^(\s*)preserving_transform[ \t]*:[ \t]*$/)) {
             // PRESERVING TRANSFORM
             
-            let prefix = match[1];
+            const prefix = match[1];
             lineArray[i] = prefix + 'try { $pushGraphicsState()';
             i = processBlock(lineArray, i + 1, inFunction, internalMode, stringProtectionMap) - 1;
             lineArray[i] += '} finally { $popGraphicsState(); }';
 
         } else if (match = lineArray[i].match(/^(\s*)for\s*(\b[^:]+)[ \t]*:[ \t]*$/)) {
             // FOR
-            let prefix = match[1];
-            let test = match[2];
+            const prefix = match[1];
+            const test = match[2];
             let forPart;
             try {
                 forPart = processForTest(test);
@@ -652,7 +848,6 @@ function processBlock(lineArray, startLineIndex, inFunction, internalMode, strin
         } else if (match = lineArray[i].match(/^(\s*)(if|else[\t ]+if)(\b.*):\s*$/)) {
             // IF, ELSE IF
 
-            let old = i;
             lineArray[i] = match[1] + (/^\s*else[\t ]+if/.test(match[2]) ? 'else ' : '') + 'if (' + match[3].trim() + ') {';
             i = processBlock(lineArray, i + 1, inFunction, internalMode, stringProtectionMap) - 1;
             lineArray[i] += '}';
@@ -690,9 +885,9 @@ function processBlock(lineArray, startLineIndex, inFunction, internalMode, strin
 /** Magnitude and absolute value */
 function processBars(src, sym, fcn) {
     // Absolute value
-    var i = src.indexOf(sym);
+    let i = src.indexOf(sym);
     while (i >= 0) {
-        let j = nextInstance(src, sym, i + 1);
+        const j = nextInstance(src, sym, i + 1);
         if (j === -1) { throw makeError("Unbalanced " + sym + "..." + sym, 0); }
         src = src.substring(0, i) + ' ' + fcn + '(' + src.substring(i + 1, j) + ') ' + src.substring(j + 1);
 
@@ -722,7 +917,7 @@ function compactMultilineLiterals(lineArray) {
     let i = 0;
 
     // Count across the current multi-line expression
-    let count = Object.seal([0, 0, 0]);
+    const count = Object.seal([0, 0, 0]);
 
     const BRACKET  = '()[]{}';
 
@@ -735,7 +930,7 @@ function compactMultilineLiterals(lineArray) {
 
             // Update the count for this line
             for (let j = 0; j < line.length; ++j) {
-                let type = BRACKET.indexOf(line[j]);
+                const type = BRACKET.indexOf(line[j]);
                 if (type > -1) {
                     // even indices are open brackets that increment,
                     // odds indices are close brackets that decrement.
@@ -811,9 +1006,9 @@ function compactMultilineLiterals(lineArray) {
  * @see http://stackoverflow.com/questions/4009756/how-to-count-string-occurrence-in-string/7924240#7924240
  */
 function countOccurrences(string, subString, allowOverlapping) {
+    const step = allowOverlapping ? 1 : subString.length;
     let n = 0,
-        pos = 0,
-        step = allowOverlapping ? 1 : subString.length;
+        pos = 0;
 
     while (true) {
         pos = string.indexOf(subString, pos);
@@ -1009,6 +1204,7 @@ function pyxlToJS(src, noYield, internalMode) {
 
     // Remove multi-line comments, which cause problems with the indentation and end-of-line metrics
     src = src.replace(/\/\*([\s\S]*?)\*\//g, function(match, contents) {
+        void match;
         // Extract and return just the newlines to keep line numbers unmodified
         return contents.replace(/[^\n]/g, '');
     });
@@ -1034,7 +1230,6 @@ function pyxlToJS(src, noYield, internalMode) {
     // BECAUSE clauses
     {
         const lineArray = compactMultilineLiterals(src.split('\n'))
-        const becauseRegExp = RegExp('(' + identifierPattern + '\\([^\\n]*\\))[ ]+because[ ]+("[^"]+")', 'g');
         for (let i = 0; i < lineArray.length; ++i) {
             let line = lineArray[i];
 
@@ -1183,10 +1378,12 @@ function pyxlToJS(src, noYield, internalMode) {
     // Convert hexadecimal and binary so that it is not interpreted as implicit multiplication of 0 * x
     src = src.replace(/([^A-Za-z0-9αβγδζηθιλμρσϕφχτψωΩ_]|^)0x([A-Fa-f0-9]+)/g,
                       function (match, pre, num) {
+                          void match;
                           return pre + ' (' + parseInt(num, 16) + ') ';
                       });
     src = src.replace(/([^A-Za-z0-9αβγδζηθιλμρσϕφχτψωΩ_]|^)0b([01]+)/g,
                       function (match, pre, num) {
+                          void match;
                           return pre + ' (' + parseInt(num, 2) + ') ';
                       });
      
@@ -1313,6 +1510,7 @@ function pyxlToJS(src, noYield, internalMode) {
     // Bitwise operations
     const bitopMap = {shl:'<<', shr:'>>', not:'~', and:'&', or:'|', xor:'^'};
     src = src.replace(/(\b|\d)bit(shl|shr|not|and|or|xor)(\b|\d)/g, function (match, a, op, b) {
+        void match;
         return a + bitopMap[op] + b;
     });
 
@@ -1325,7 +1523,7 @@ function pyxlToJS(src, noYield, internalMode) {
     // to rewrite them as a semantic emulation of nullish operators.
     // When the esprima library supports '??', we'll change the following
     // line to replace with that operator and then change vectorify to
-    // have a flag for rewriting nullish, rather than this weird callback.
+    // have a flag for rewriting nullish that replaces this weird callback.
     //
     // Do this immediately before vectorify, which will restore these.
     src = src.replace(/\bdefault\b/g, '==');
@@ -1334,21 +1532,15 @@ function pyxlToJS(src, noYield, internalMode) {
         src = protectObjectSpread(src);
     }
 
-    try {
-        src = vectorify(src, {
-            assignmentReturnsUndefined: true,
-            scalarEscapes: true,
-            equalsCallback: vectorify.nullishRewriter,
-            operatorPrefix: '$',
-            throwErrors: true
-        });
-    } catch (e) {
-        // Many compile-time errors are caught here, including missing
-        // comma in object literal.
-        
-        //console.log(unprotectQuotedStrings(src, stringProtectionMap));
-        throw e;
-    }
+    // Many compile-time errors are thrown here, including missing
+    // comma in object literal.
+    src = vectorify(src, {
+        assignmentReturnsUndefined: true,
+        scalarEscapes: true,
+        equalsCallback: vectorify.nullishRewriter,
+        operatorPrefix: '$',
+        throwErrors: true
+    });
 
     if (! PARSER_SUPPORTS_OBJECT_SPREAD) {
         // Restore the spread operator for objects
@@ -1399,7 +1591,7 @@ function compile(gameSource, fileContents, isOS) {
             try {
                 jsCode = pyxlToJS(pyxlCode, true, /console\/os\/[^/]+\.pyxl$/.test(url));
             } catch (e) {
-                throw {url:url, lineNumber:e.lineNumber, message: e.message.replace('Unexpected token ===', 'Unexpected token ==')};
+                throw makeErrorAt(e.message.replace('Unexpected token ===', 'Unexpected token =='), e.lineNumber, url);
             }
             compiledProgram += '/*ට"' + url + '"*/\n' + jsCode + separator;
         }
@@ -1418,13 +1610,13 @@ function compile(gameSource, fileContents, isOS) {
 
         // Eliminate \r on Windows
         const file = fileContents[mode.url] + '\n';
-        if (! titleRegex.test(file)) { throw {url:mode.url, lineNumber:1, message:'A mode file must begin with the mode name on its first line, underlined by a line of =, ═, or ⚌ characters.'}; }
+        if (! titleRegex.test(file)) { throw makeErrorAt('A mode file must begin with the mode name on its first line, underlined by a line of =, ═, or ⚌ characters.', 1, mode.url); }
 
         // Initalize the table. Note that the top-level mode code will be moved into
         // the "init" section, which cannot be explicitly declared. Each pop_mode is mangled
         // to include the "from" mode's name, and then added as encountered.
         const sectionTable = {init:null, enter:null, leave:null, frame:null};
-        for (let name in sectionTable) {
+        for (const name in sectionTable) {
             sectionTable[name] = {pyxlCode: '', args: '()', jsCode: '', offset: 0};
         }
 
@@ -1435,7 +1627,7 @@ function compile(gameSource, fileContents, isOS) {
         // Disregard any blank space before the first section, but count the lines
         let line = countLines(sectionArray[0]) - 1;
 
-        if (sectionArray.length % 5 === 0) { throw {url:mode.url, lineNumber:undefined, message: 'There must be at least one line between sections.'}; }
+        if (sectionArray.length % 5 === 0) { throw makeErrorAt('There must be at least one line between sections.', undefined, mode.url); }
 
         // The separator names should be interleaved with the bodies. Extract
         // them and count lines.
@@ -1449,14 +1641,14 @@ function compile(gameSource, fileContents, isOS) {
             // defining variables.
 
             line += 1;
-            if ((name !== 'enter') && (name !== 'pop_mode') && (args !== undefined)) { throw {url:mode.url, lineNumber:line, message:'Only the enter() and pop_mode() sections in a mode may take arguments'}; }
+            if ((name !== 'enter') && (name !== 'pop_mode') && (args !== undefined)) { throw makeErrorAt('Only the enter() and pop_mode() sections in a mode may take arguments', line, mode.url); }
 
             if (name === 'pop_mode') {
                 // Handle both "pop_mode from X" and bare "pop_mode"
                 if (from) {
                     // Specific source mode handler
                     const otherMode = from.replace(/^from[ ]*/, '');
-                    if ((otherMode[0] === '_' || otherMode[0] === '$') && ! (internalMode || isOS)) { throw {url:mode.url, lineNumber:line, message:'Illegal mode name in pop_mode() from section: "' + otherMode + '"'}; }
+                    if ((otherMode[0] === '_' || otherMode[0] === '$') && ! (internalMode || isOS)) { throw makeErrorAt('Illegal mode name in pop_mode() from section: "' + otherMode + '"', line, mode.url); }
                     name = name + 'From' + otherMode;
                     sectionTable[name] = {pyxlCode: '', args: args || '()', jsCode: '', offset: 0};
                 } else {
@@ -1469,7 +1661,7 @@ function compile(gameSource, fileContents, isOS) {
             }
 
             const section = sectionTable[(doubleLineChars.indexOf(type) !== -1) ? 'init' : name];
-            if (section === undefined) { throw {url:mode.url, lineNumber:line, message:'Illegal section name: "' + name + '"'}; }
+            if (section === undefined) { throw makeErrorAt('Illegal section name: "' + name + '"', line, mode.url); }
             section.pyxlCode = body;
             section.offset = line;
             section.args = args || '()';
@@ -1478,13 +1670,13 @@ function compile(gameSource, fileContents, isOS) {
 
         let wrappedPopModeFromCode = '', pop_modeBindings = '';
         
-        for (let name in sectionTable) {
+        for (const name in sectionTable) {
             const section = sectionTable[name];
             if (section.pyxlCode.trim() !== '') {
                 try {
                     section.jsCode = pyxlToJS(section.pyxlCode, false, internalMode);
                 } catch (e) {
-                    throw {url:mode.url, lineNumber:e.lineNumber + section.offset, message:e.message};
+                    throw makeErrorAt(e.message, e.lineNumber + section.offset, mode.url);
                 }
                 section.jsCode = `/*ට"${mode.url}":${section.offset}*/\n` + section.jsCode;
 
@@ -1687,7 +1879,6 @@ function parseCompilerLineDirective(line) {
     let url = line.substring(urlCharIndex + 4, endCharIndex);
     endCharIndex = url.lastIndexOf(':');
     const quoteIndex = url.lastIndexOf('"');
-    let offset = 0;
 
     let lineNumber = 0;
     if ((endCharIndex !== -1) && (quoteIndex < endCharIndex)) {
@@ -1707,191 +1898,106 @@ function countLines(s) {
     return s.split('\n').length + 1;
 }
 
-const resetAnimationSource = `
-///////////////////////////////////////////////////////////////////////////////////
-// Warm the jit by hitting all of the key sprite cases and randomizing parameters so that
-// the jit doesn't over specialize (needed on Safari to prevent compilation stutters)
-reset_transform()
-reset_camera()
 
-for (let i = 0; i < 150; ++i) {
-   // Alpha cases (the regular nontransformed alpha case is handled automatically by drawing the visible logo)
-   draw_sprite({sprite: $quadplayLogoSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + random(), SCREEN_SIZE.y * 0.5 + random()),
-       opacity: random(), z: random() - 100, angle: random(), scale: {x: random(), y: random()}, override_color: rgba(random(), random(), random(), random())});
-   draw_sprite({sprite: $quadplayLogoSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + random(), SCREEN_SIZE.y * 0.5 + random()),
-       opacity: random(), z: random() - 100});
-
-   // No-alpha cases (the regular nontransformed alpha case is handled automatically by drawing the visible logo)
-   draw_sprite({sprite: $opaqueSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + random(), SCREEN_SIZE.y * 0.5 + random()),
-       opacity: random(), z: random() - 100, angle: random(), scale: {x: random(), y: random()}, override_color: rgba(random(), random(), random(), random())});
-   draw_sprite({sprite: $opaqueSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + random(), SCREEN_SIZE.y * 0.5 + random()),
-       opacity: random(), z: random() - 100});
-   draw_sprite({sprite: $opaqueSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + random(), SCREEN_SIZE.y * 0.5 + random()), z: random() - 100});
-}
-
-// Hide the warmup sprites
-draw_corner_rect({x: 0, y: 0}, SCREEN_SIZE, rgb(0,0,0), undefined, -1);
-
-///////////////////////////////////////////////////////////////////////////////////
-// Reset animation
-function $play_start_animation() {
-   if ($numStartAnimationFrames <= 0) {       
-       $start_program();
-       return; 
-   }
-
-   // Fade in at the start
-   const fadeLen = 13;
-
-   // Hold black at the end
-   const holdLen = $numStartAnimationFrames > 100 ? 47 : 8;
-
-   // Middle section of dots animation
-   const midLen = $numStartAnimationFrames - fadeLen - holdLen;
-
-   let frame = mode_frames;
-
-   // Check for user input to skip animation
-   if (any_button_press() || touch.a) {
-       $start_program();
-       return;
-   }
-
-   // flash at start
-   if (frame < fadeLen) {
-      if (${useIDE}) {
-         set_background(gray(max(0, 0.75 - frame / (fadeLen - 1))));
-      } else {
-         set_background(gray(0));
-      }
-      return;
-   }
-   frame -= fadeLen;
-
-   if (frame < midLen) {
-      const k = frame;
-      const fade = min(96, midLen / 2);
-      set_background(gray(0));
-      const gradient = [rgb(1, 0.7333333333333333, 0.8666666666666667), rgb(1, 0.6666666666666666, 0.8), rgb(1, 0.26666666666666666, 0.5333333333333333), rgb(1, 0.26666666666666666, 0.5333333333333333), rgb(1, 0.26666666666666666, 0.5333333333333333), rgb(0.9333333333333333, 0.3333333333333333, 0.6), rgb(0.8666666666666667, 0.3333333333333333, 0.6), rgb(0.8, 0.4, 0.6666666666666666), rgb(0.6666666666666666, 0.4666666666666667, 0.7333333333333333), rgb(0.6, 0.4666666666666667, 0.7333333333333333), rgb(0.4666666666666667, 0.5333333333333333, 0.7333333333333333), rgb(0.4, 0.6, 0.8), rgb(0.3333333333333333, 0.6, 0.8), rgb(0.26666666666666666, 0.6666666666666666, 0.8666666666666667), rgb(0.6, 0.7333333333333333, 0.8666666666666667), rgb(0.8, 0.8666666666666667, 0.9333333333333333)];
-      const N = size(gradient);
-
-      // fade
-      let v = 0;
-      if (k < fade) { 
-         v = k / fade;
-      } else if (k < midLen - fade) {
-         v = 1;
-      } else {
-         v = (midLen - k) / fade;
-      }
-
-      const vDot = $Math.max(0, v - 0.2) / (1.0 - 0.2);
-
-      // dots
-      const w = $SCREEN_WIDTH >> 1, h = $SCREEN_HEIGHT >> 1;
-      const tmp = {r: 0, g: 0, b: 0};
-      for (let i = 0; i < 16000; ++i) {
-         const x = random(), y = random();
-         const c = gradient[$Math.min((y * (N - 1) + 3 * random()) >> 0, N - 1)];
-         RGB_MUL(c, vDot, tmp);
-         draw_point(xy($Math.floor(w * x) * 2, $Math.floor(h * y) * 2), tmp);
-      }
-
-      draw_sprite({sprite: $quadplayLogoSprite[0][0], pos: xy(SCREEN_SIZE.x * 0.5 + 0.5, SCREEN_SIZE.y * 0.5 + 0.5), opacity: $Math.min(1, 2 * v)})
-      return;
-   }
-   frame -= midLen;
-
-   // Hold black frames before going into the game
-   if (frame < holdLen) {
-      return;
-   }
-   frame -= holdLen;
-
-   // Done! 
-   $start_program();
-}
-$play_start_animation.active = true;
-`;
+/* Line number of a frame of a stack trace in the compiled program, and the function name of a frame */
+const JS_STACK_FRAME_LINE_REGEXP = /(?:Function|<anonymous>):(\d+):/;
+const JS_STACK_FRAME_FUNCTION_REGEXP = /^(?:[ \t]*(?:at[ \t]+)?)([^\.\n \n\(\):@\/]+)/;
 
 
-const fraction = Object.freeze({
-    '½':'(1/2)',
-    '⅓':'(1/3)',
-    '⅔':'(2/3)',
-    '¼':'(1/4)',
-    '¾':'(3/4)',
-    '⅕':'(1/5)',
-    '⅖':'(2/5)',
-    '⅗':'(3/5)',
-    '⅘':'(4/5)',
-    '⅙':'(1/6)',
-    '⅐':'(1/7)',
-    '⅛':'(1/8)',
-    '⅑':'(1/9)',
-    '⅒':'(1/10)'
-});
+/* The PyxlScript name of the function in a stack frame: `name()`, or '?' for anonymous code */
+function jsStackFunctionName(str) {
+    // Remove @ suffixes from post-2021 Safari
+    if (str.endsWith('@')) { str = str.substring(0, str.length - 1); }
 
+    str = str.trim();
 
-const subscriptToNormal = Object.freeze({
-    '₊':'+',
-    '₋':'-',
-    '₀':'0',
-    '₁':'1',
-    '₂':'2',
-    '₃':'3',
-    '₄':'4',
-    '₅':'5',
-    '₆':'6',
-    '₇':'7',
-    '₈':'8',
-    '₉':'9',
-    'ₐ':' a ',
-    'ᵦ':' β ',
-    'ᵢ':' i ',
-    'ⱼ':' j ',
-    'ₓ':' x ',
-    'ᵤ':' u ',
-    'ₖ':' k ',
-    'ₙ':' n ',
-    '₍':'(',
-    '₎':')'    
-});
-
-const superscriptToNormal = Object.freeze({
-    '⁺':'+',
-    '⁻':'-',
-    '⁰':'0',
-    '¹':'1',
-    '²':'2',
-    '³':'3',
-    '⁴':'4',
-    '⁵':'5',
-    '⁶':'6',
-    '⁷':'7',
-    '⁸':'8',
-    '⁹':'9',
-    'ᵃ':' a ',
-    'ᵝ':' β ',
-    'ⁱ':' i ',
-    'ʲ':' j ',
-    'ˣ':' x ',
-    'ʸ':' y ',
-    'ᶻ':' z ',
-    'ᵘ':' u ',
-    'ᵏ':' k ',
-    'ⁿ':' n ',
-    'ᵈ':' d ',
-    'ᵉ':' e ',
-    'ʰ':' h ',
-    'ᵐ':' m ',
-    'ᵒ':' o ',
-    'ʳ':' r ',
-    'ˢ':' s ',
-    'ᵗ':' t ',
-    '⁽':'(',
-    '⁾':')'});
+    if (str === 'anonymous' || str === 'eval') { str = '?'; }
+    if (str !== '' && str !== '?') { str += '()'; }
     
+    return str;
+}
+
+
+/* {lineNumber, fcn, stack} of the user call stack in a Safari stack trace. Safari doesn't
+   give line numbers inside generated code except for the top of the stack. */
+function parseSafariErrorStack(stack) {
+    const result = {lineNumber: undefined, fcn: '?', stack: []};
+
+    // The user call stack begins at the first frame outside the runtime
+    let i = stack.findIndex(function (frame) { return frame.indexOf('quadplay-runtime-') === -1; });
+    if (i === -1) { return result; }
+
+    result.lineNumber = QRuntime.$currentLineNumber + 2;
+    for (let first = true;
+         (i < stack.length) && stack[i] !== '' && stack[i] !== 'anonymous' && stack[i].indexOf('[native') === -1;
+         ++i, first = false) {
+        if (stack[i].indexOf('quadplay_main_loop') !== -1) {
+            result.stack.push({fcn: 'frame event'});
+            break;
+        } else if (first) {
+            result.fcn = jsStackFunctionName(stack[i]);
+        } else {
+            result.stack.push({fcn: jsStackFunctionName(stack[i])});
+        }
+    }
+    return result;
+}
+
+
+/* The {url, lineNumber, fcn} entry for a frame of the user call stack, and whether it is the
+   bottom of the user call stack. Returns undefined for an eval frame, which ends the stack. */
+function chromiumUserStackEntry(frame, lineNumber, lineArray) {
+    const fcnMatch = frame.match(JS_STACK_FRAME_FUNCTION_REGEXP);
+    let fcn = fcnMatch ? fcnMatch[1] : '?';
+    let done = false;
+
+    if (fcn === 'anonymous') {
+        fcn = '?';
+        done = true;
+    } else if (frame.indexOf('quadplay_main_loop') !== -1) {
+        fcn = 'frame event';
+        done = true;
+    } else if (fcn === 'eval') {
+        return undefined;
+    } else {
+        fcn = jsStackFunctionName(fcn);
+    }
+
+    // Convert line numbers
+    const stackEntry = jsToPyxlLineNumber(lineNumber, lineArray);
+    return {entry: {url: stackEntry.url, lineNumber: stackEntry.lineNumber, fcn: fcn}, done: done};
+}
+
+
+/* {lineNumber, fcn, stack} of the user call stack in a Chromium or Firefox stack trace */
+function parseChromiumErrorStack(stack, lineArray) {
+    const result = {lineNumber: undefined, fcn: '?', stack: []};
+
+    // Entry 0 in the "stack" is actually the error message on Chromium
+    // browsers, so remove it
+    if (isEdge || isChrome) { stack.shift(); }
+
+    // Search for the first user-space error
+    let i = stack.findIndex(function (frame) { return JS_STACK_FRAME_LINE_REGEXP.test(frame); });
+    if (i === -1) { return result; }
+
+    result.lineNumber = parseInt(stack[i].match(JS_STACK_FRAME_LINE_REGEXP)[1]);
+    const fcnMatch = stack[i].match(JS_STACK_FRAME_FUNCTION_REGEXP);
+    result.fcn = fcnMatch ? jsStackFunctionName(fcnMatch[1]) : '?';
+
+    // Read from here until the bottom of the user stack
+    for (++i; i < stack.length; ++i) {
+        const match = stack[i].match(JS_STACK_FRAME_LINE_REGEXP);
+        if (! match) { break; }
+
+        const frame = chromiumUserStackEntry(stack[i], parseInt(match[1]), lineArray);
+        if (! frame) { break; }
+
+        result.stack.push(frame.entry);
+        if (frame.done) { break; }
+    }
+    return result;
+}
 
 
 /** 
@@ -1899,113 +2005,16 @@ const superscriptToNormal = Object.freeze({
     parsing the @ pragmas in the compiledProgram code.
  */
 function jsToPSError(error) {
-    function functionName(str) {
-        
-        // Remove @ suffixes from post-2021 Safari
-        if (str.endsWith('@')) { str = str.substring(0, str.length - 1); }
-
-        str = str.trim();
-
-        if (str === 'anonymous' || str === 'eval') { str = '?'; }
-        if (str !== '' && str !== '?') { str += '()'; }
-        
-        return str;
-    }
-
-    let lineNumber = error.lineNumber;
-    let resultFcn = '?';
-    let resultStack = [];
-
     const lineArray = compiledProgram.split('\n');
     
-    // Find the first place in the user program that the problem
-    // occurred.
-    if (error.stack) {
-        const stack = error.stack.split('\n');
-        if (stack.length > 0) {
-            if (isSafari) {
-                // Safari doesn't give line numbers inside generated
-                // code except for the top of the stack.
-                for (let i = 0; i < stack.length; ++i) {
-                    if (stack[i].indexOf('quadplay-runtime-') === -1) {
-                        // This is the beginning of the user call stack
-                        lineNumber = QRuntime.$currentLineNumber + 2;
+    // Find the first place in the user program that the problem occurred.
+    const stack = (error.stack || '').split('\n');
+    const parsed = (! error.stack) ? {lineNumber: undefined, fcn: '?', stack: []} :
+          isSafari ? parseSafariErrorStack(stack) :
+          parseChromiumErrorStack(stack, lineArray);
 
-                        let first = true;
-                        while ((i < stack.length) &&
-                                stack[i] !== '' &&
-                                stack[i] !== 'anonymous' &&
-                                stack[i].indexOf('[native') === -1) {
-
-                            if (stack[i].indexOf('quadplay_main_loop') !== -1) {
-                                resultStack.push({fcn: 'frame event'});
-                                break; // while
-                            } else if (first) {
-                                resultFcn = functionName(stack[i]);
-                                first = false;
-                            } else {
-                                resultStack.push({fcn: functionName(stack[i])});
-                            }
-                            ++i;
-                        }
-                        break;
-                    }
-                }
-            } else { // not Safari
-
-                // Entry 0 in the "stack" is actually the error message on Chromium
-                // browsers, so remove it
-                if (isEdge || isChrome) { stack.shift(); }
-
-                // Search for the first user-space error
-                for (let i = 0; i < stack.length; ++i) {
-                    const match = stack[i].match(/(?:Function|<anonymous>):(\d+):/);
-
-                    if (match) {
-                        // Found a user-space error
-                        lineNumber = parseInt(match[1]);
-
-                        // Parse the function name
-                        resultFcn = stack[i].match(/^(?:[ \t]*(?:at[ \t]+)?)([^\.\n \n\(\):@\/]+)/);
-                        resultFcn = resultFcn ? functionName(resultFcn[1]) : '?';
-
-                        // Read from here until the bottom of the user stack
-                        ++i;
-                        while (i < stack.length) {
-                            const match = stack[i].match(/(?:Function|<anonymous>):(\d+):/);
-                            if (! match) { break; }
-
-                            // Parse the function name
-                            let fcn = stack[i].match(/^(?:[ \t]*(?:at[ \t]+)?)([^\.\n \n\(\):@\/]+)/);
-                            fcn = fcn ? fcn[1] : '?';
-                            let done = false;
-
-                            if (fcn === 'anonymous') {
-                                fcn = '?';
-                                done = true;
-                            } else if (stack[i].indexOf('quadplay_main_loop') !== -1) {
-                                fcn = 'frame event';
-                                done = true;
-                            } else if (fcn === 'eval') {
-                                break;
-                            } else {
-                                fcn = functionName(fcn);
-                            }
-
-                            // Convert line numbers
-                            const stackEntry = jsToPyxlLineNumber(parseInt(match[1]), lineArray);
-
-                            resultStack.push({url: stackEntry.url, lineNumber: stackEntry.lineNumber, fcn: fcn});
-                            if (done) { break; }
-                            ++i;
-                        }
-                        
-                        break;
-                    }
-                } // for stack frame
-            } // if Safari
-        } // if the stack trace is non-empty
-    } // if there is a stack trace
+    let lineNumber = parsed.lineNumber || error.lineNumber;
+    let resultFcn = parsed.fcn;
 
     if (! lineNumber && error.lineNumber) {
         // Safari
@@ -2014,7 +2023,7 @@ function jsToPSError(error) {
     
     if (! lineNumber && error.stack) {
         // Chrome
-        const match = error.stack.match(/Function|<anonymous>:(\d+)/);
+        const match = error.stack.match(/(?:Function|<anonymous>):(\d+)/);
         if (match) {
             lineNumber = clamp(1, parseInt(match[1]), programNumLines);
         }
@@ -2025,11 +2034,10 @@ function jsToPSError(error) {
             (error.stack.indexOf('Function') === -1) &&
             (error.stack.indexOf('quadplay-runtime-') !== -1)) ||
         ! lineNumber) {
-        return {url:'(?)', lineNumber: '(?)', message: '' + error, stack: resultStack, fcn: resultFcn};
+        return {url:'(?)', lineNumber: '(?)', message: '' + error, stack: parsed.stack, fcn: resultFcn};
     }
 
     const result = jsToPyxlLineNumber(lineNumber, lineArray);
-
     
     // Modify event names to include the mode
     if (resultFcn[0] === '$') {
@@ -2041,7 +2049,7 @@ function jsToPSError(error) {
         lineNumber: result.lineNumber,
         fcn: resultFcn,
         message: error.message.replace(/\bundefined\b/g, 'nil').replace(/&&/g, 'and').replace(/\|\|/g, 'or').replace(/===/g, '==').replace(/!==/g, '!='),
-        stack: resultStack
+        stack: parsed.stack
     };
 }
 

@@ -199,10 +199,8 @@ var $logicToGraphicsTimeShift = 0;
 var $currentLineNumber = 0;
 
 var $mode_framesStack = [];
-
 var $postFX;
 
-// Deprecated
 var is_nan = Number.isNaN;
 
 // Maps container objects to the count of how many iterators
@@ -305,8 +303,6 @@ function delay(callback, frames, data) {
 
 
 function sequence(...seq) {
-    // Is there any work?
-    if (seq.length === 0) { return; }
 
     if (Array.isArray(seq[0])) {
         $error("sequence() does not accept an array argument. Use sequence(...array) instead.");
@@ -343,6 +339,8 @@ function sequence(...seq) {
     
     let currentFrame = 0;
     function update(framesleft, lifetime) {
+        void framesleft;
+        void lifetime;
         if (queue.length === 0) {
             remove_frame_hook(hook);
             return;
@@ -549,12 +547,12 @@ function find(a, x, start, comparator) {
             }
         } else { // Object
             if (start === undefined) {
-                for (let k in a) {
+                for (const k in a) {
                     if (comparator(a[k], x)) { return k; }
                 }
             } else {
                 // Do not compare until the start key is observed
-                for (let k in a) {
+                for (const k in a) {
                     if ((start !== undefined) && comparator(a[k], start)) {
                         start = undefined;
                     }
@@ -575,17 +573,17 @@ function find(a, x, start, comparator) {
         if (i !== -1) { return i; }
     } else {
         if (start === undefined) {
-            for (let k in a) {
+            for (const k in a) {
                 if (a[k] === x) { return k; }
             }
         } else {
             // Start key specified
             // Do not compare until the start key is observed
-            for (let k in a) {
+            for (const k in a) {
                 if ((start !== undefined) && (a[k] === start)) {
                     start = undefined;
                 }
-                if ((start == undefined) && (a[k] === start)) {
+                if ((start === undefined) && (a[k] === x)) {
                     return k;
                 }
             }
@@ -717,7 +715,7 @@ function size(x) {
     } else if (x === null || x === undefined) {
         return 0;
     } else {
-        let tx = typeof x;
+        const tx = typeof x;
         if (tx === 'string') {
             return x.length;
         } else if (tx === 'object') {
@@ -748,7 +746,7 @@ function random_from_distribution(distribution, rng) {
         }
     } else {
         // Object case
-        for (let k in distribution) {
+        for (const k in distribution) {
             if (k[0] !== '$') {
                 sum += $Math.abs(distribution[k]);
             }
@@ -769,7 +767,7 @@ function random_from_distribution(distribution, rng) {
     } else {
         // Object case, check for hidden fields
         let lastKey;
-        for (let k in distribution) {
+        for (const k in distribution) {
             if (k[0] !== '$') {
                 r -= $Math.abs(distribution[k]);
                 lastKey = k;
@@ -824,8 +822,8 @@ function remove_all(t) {
     if (Array.isArray(t)) {
         t.length = 0;
     } else {
-        for (var key in t){
-            if (t.hasOwnProperty(key)){
+        for (const key in t){
+            if (Object.hasOwn(t, key)){
                 delete t[key];
             }
         }
@@ -859,7 +857,7 @@ function remove_values(t, value, comparator = $equalComparator) {
             any = true;
         }
     } else if (typeof t === 'object') {
-        for (let k in t) {
+        for (const k in t) {
             if (comparator(t[k], value)) {
                 delete t[k];
                 any = true;
@@ -884,7 +882,7 @@ function fast_remove_value(t, value) {
             }
         }
     } else if (typeof t === 'object') {
-        for (let k in t) {
+        for (const k in t) {
             if (t[k] === value) {
                 delete t[k];
                 return;
@@ -1134,7 +1132,7 @@ function remove_key(t, i) {
     }
     
     if (Array.isArray(t)) {
-        if (typeof i !== 'number') { throw 'remove_key(array, i) called with a key (' + i + ') that is not a number'; }
+        if (typeof i !== 'number') { throw new Error('remove_key(array, i) called with a key (' + i + ') that is not a number'); }
         t.splice(i, 1);
     } else if (typeof t === 'object') {
         delete t[i];
@@ -1164,7 +1162,7 @@ function extend(a, b) {
             $error('Both arguments to extend(a, b) must have the same type. Invoked with one object and one array.');
         }
         // Object
-        for (let k in b) {
+        for (const k in b) {
             a[k] = b[k];
         }
     }
@@ -1271,8 +1269,8 @@ function fast_remove_key(t, i) {
         $error('Cannot fast_remove_key() while using a container in a for loop. Call clone() on the container in the for loop declaration.');
     }
     if (Array.isArray(t)) {
-        if (typeof i !== 'number') { throw 'fast_remove_key(array, i) called with a key (' + i + ') that is not a number'; }
-        let L = t.length;
+        if (typeof i !== 'number') { throw new Error('fast_remove_key(array, i) called with a key (' + i + ') that is not a number'); }
+        const L = t.length;
         t[i] = t[L - 1];
         t.length = L - 1;
     } else if (typeof t === 'object') {
@@ -1386,7 +1384,7 @@ function slice(a, s, e) {
             return a.substring(s, e);
         }
     } else {
-        $error('slice() requires an array or string argument, received ' + (typeof a));
+        return $error('slice() requires an array or string argument, received ' + (typeof a));
     }
 }
 
@@ -1415,6 +1413,7 @@ function http_iterate(http_array, success_handler, failure_handler) {
         if (! http_poll(http, success_handler, failure_handler)) {
             return iterate.REMOVE;
         }
+        return iterate.CONTINUE;
     });
 }
 
@@ -1690,7 +1689,7 @@ function make_spline(timeSrc, controlSrc, order, extrapolate) {
         // Array of 4 control points and control times.  p[1] is the
         // one below this time and p[2] is above it.  The others are
         // needed to provide derivatives at the ends.
-        let p = [], t = [];
+        const p = [], t = [];
         for (let j = 0; j < 4; ++j) {
             getControl(i + j - 1, t, p, j);
         }
@@ -1902,7 +1901,8 @@ function reset_transform() {
 function compose_transform(pos, dir, addZ, scaleZ, skew) {
     if (is_object(pos) && (('pos' in pos) || ('dir' in pos) || ('z' in pos) || ('skew' in pos))) {
         // Argument version
-        return compose_transform(pos.pos, pos.dir, pos.z, pos.skew);
+        compose_transform(pos.pos, pos.dir, pos.z, pos.skew);
+        return;
     }
     let addX, addY, scaleX, scaleY, skewXZ, skewYZ;
     if (pos !== undefined) {
@@ -1961,7 +1961,8 @@ function set_transform(pos, dir, addZ, scaleZ, skew) {
     if (arguments.length === 0) { $error("set_transform() called with no arguments"); }
     if (is_object(pos) && (('pos' in pos) || ('dir' in pos) || ('z' in pos) || ('z_dir' in pos) || ('skew' in pos))) {
         // Argument version
-        return set_transform(pos.pos, pos.dir, pos.z, pos.z_dir, pos.skew);
+        set_transform(pos.pos, pos.dir, pos.z, pos.z_dir, pos.skew);
+        return;
     }
 
     let addX, addY, scaleX, scaleY, skewXZ, skewYZ;
@@ -2001,16 +2002,16 @@ function set_transform(pos, dir, addZ, scaleZ, skew) {
 
 function intersect_clip(corner, size, z1, z_size) {
     if (corner && (corner.corner || corner.size || (corner.z !== undefined) || (corner.z_size !== undefined))) {
-        return intersect_clip(corner.corner, corner.size, corner.z, corner.z_size);
+        ({corner, size, z: z1, z_size} = corner);
     }
 
-    let x1, y1, dx, dy, dz;
+    let x1, y1, dx, dy, dz = z_size;
     if (corner !== undefined) {
-        if (is_number(corner)) { $error('corner argument to set_clip() must be an xy() or nil'); }
+        if (is_number(corner)) { $error('corner argument to intersect_clip() must be an xy() or nil'); }
         x1 = corner.x; y1 = corner.y;
     }
     if (size !== undefined) {
-        if (is_number(size)) { $error('size argument to set_clip() must be an xy() or nil'); }
+        if (is_number(size)) { $error('size argument to intersect_clip() must be an xy() or nil'); }
         dx = size.x; dy = size.y;
     }
     
@@ -2024,9 +2025,9 @@ function intersect_clip(corner, size, z1, z_size) {
     let x2 = x1 + dx, y2 = y1 + dy, z2 = z1 + dz;
 
     // Order appropriately
-    if (x2 < x1) { let temp = x1; x1 = x2; x2 = temp; }
-    if (y2 < y1) { let temp = y1; y1 = y2; y2 = temp; }
-    if (z2 < z1) { let temp = z1; z1 = z2; z2 = temp; }
+    if (x2 < x1) { const temp = x1; x1 = x2; x2 = temp; }
+    if (y2 < y1) { const temp = y1; y1 = y2; y2 = temp; }
+    if (z2 < z1) { const temp = z1; z1 = z2; z2 = temp; }
     
     x1 = $Math.round(x1);
     y1 = $Math.round(y1);
@@ -2067,7 +2068,7 @@ function get_clip() {
 
 function set_clip(corner, size, z1, dz) {
     if (corner && (corner.corner || corner.size || (corner.z !== undefined) || (corner.z_size !== undefined))) {
-        return set_clip(corner.corner, corner.size, corner.z, corner.z_size);
+        ({corner, size, z: z1, z_size: dz} = corner);
     }
     
     let x1, y1, dx, dy;
@@ -2090,9 +2091,9 @@ function set_clip(corner, size, z1, dz) {
     let x2 = x1 + dx, y2 = y1 + dy, z2 = z1 + dz;
 
     // Order appropriately
-    if (x2 < x1) { let temp = x1; x1 = x2; x2 = temp; }
-    if (y2 < y1) { let temp = y1; y1 = y2; y2 = temp; }
-    if (z2 < z1) { let temp = z1; z1 = z2; z2 = temp; }
+    if (x2 < x1) { const temp = x1; x1 = x2; x2 = temp; }
+    if (y2 < y1) { const temp = y1; y1 = y2; y2 = temp; }
+    if (z2 < z1) { const temp = z1; z1 = z2; z2 = temp; }
     
     x1 = $Math.round(x1);
     y1 = $Math.round(y1);
@@ -2195,18 +2196,18 @@ function midi_send_raw(port, message) {
 
 function $hash(d) {
     // 32-bit FNV-1a
-    var hval = 0x811c9dc5;
+    let hval = 0x811c9dc5;
     
     if (d.length) {
         // String
-        for (var i = d.length - 1; i >= 0; --i) {
+        for (let i = d.length - 1; i >= 0; --i) {
             hval ^= d.charCodeAt(i);
             hval += (hval << 1) + (hval << 4) + (hval << 7) + (hval << 8) + (hval << 24);
         }
     } else {
         // Number
         $hashview.setFloat64(0, d);
-        for (var i = 7; i >= 0; --i) {
+        for (let i = 7; i >= 0; --i) {
             hval ^= $hashview.getUint8(i);
             hval += (hval << 1) + (hval << 4) + (hval << 7) + (hval << 8) + (hval << 24);
         }
@@ -2223,9 +2224,9 @@ function $hash(d) {
 
 
 function hash(x, y) {
-    var h = $hash(x);
+    let h = $hash(x);
     if (y !== undefined) {
-        var hy = $hash(y);
+        const hy = $hash(y);
         h ^= ((hy >> 16) & 0xffff) | ((hy & 0xffff) << 16);
     }
     
@@ -2243,7 +2244,7 @@ function $nhash1(x) {
 
     let s = 1.27323954 * x;
     const k = 0.405284735 * x * x;
-    if (x < 0) s += k; else s -= k;
+    if (x < 0) {s += k;} else {s -= k;}
 
     // At this point, s is a fast, bad approximation of sin(x)
 
@@ -2280,16 +2281,13 @@ function noise(octaves, x, y, z) {
     y = y || 0;
     z = z || 0;
 
-    let temp = $Math.round(octaves);
-    if (octaves - temp > 1e-10) {
+    const temp = $Math.round(octaves);
+    if ($Math.abs(octaves - temp) > 1e-10) {
         // Catch the common case where the order of arguments was swapped
         // by recognizing fractions in the octave value
         $error("noise(octaves, x, y, z) must take an integer number of octaves");
-    } else {
-        octaves = temp >>> 0;
     }
-
-    octaves = $Math.max(1, octaves);
+    octaves = $Math.max(1, temp >>> 0);
     
     // Maximum value is 1/2 + 1/4 + 1/8 ... from the straight summation.
     // The max is always pow(2, -octaves) less than 1.
@@ -2471,7 +2469,7 @@ function equivalent(a, b) {
     default:
         if (b === undefined) { return false; }
         if (a.length !== b.length) { return false; }
-        for (let key in a) if (a[key] !== b[key]) { return false; }
+        for (const key in a) {if (a[key] !== b[key]) { return false; }}
         return true;
     }
 }
@@ -2843,7 +2841,7 @@ function make_entity(e, childTable) {
                 }
             }
         } else {
-            // no size, no sprite
+            // zero size without a sprite
             r.size = xy(0, 0);
         }
     } else {
@@ -2874,7 +2872,7 @@ function make_entity(e, childTable) {
         r.size.x = 0; r.size.y = 0;
         
         // Move the polygon
-        for (let v of poly) {
+        for (const v of poly) {
             const newV = {x: v.x - centroid.x, y: v.y - centroid.y};
             r.shape.push(newV);
             r.size.x = Math.max(2 * Math.abs(newV.x), r.size.x);
@@ -2906,7 +2904,7 @@ function make_entity(e, childTable) {
     
     // Construct named children
     if (childTable) {
-        for (let name in childTable) {
+        for (const name in childTable) {
             const child = childTable[name];
             if (! $isEntity(child)) {
                 $error('The child named "' + name + '" in the childTable passed to make_entity is not itself an entity');
@@ -3038,8 +3036,6 @@ function transform_ws_to_cs(ws_point, ws_z) {
 function transform_cs_to_ws(cs_point, cs_z) {
     const mag = 1 / $zoom(cs_z);
     const C = $Math.cos(-$camera.angle) * mag, S = $Math.sin(-$camera.angle * rotation_sign()) * mag;
-    
-    const x = cs_point.x - $camera.x, y = cs_point.y - $camera.y;
     return {x: cs_point.x * C + cs_point.y * S + $camera.x,
             y: cs_point.y * C - cs_point.x * S + $camera.y};
 }
@@ -3317,7 +3313,7 @@ function $make_maze(w, h, horizontal, vertical, straightness, imperfect, fill, d
     function randomInt(x) { return floor(random() * x); }
 
     // Knuth-Fisher-Yates shuffle of an Array
-    function shuffle(a) { for (let i = a.length - 1; i > 0; --i) { let j = randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } }
+    function shuffle(a) { for (let i = a.length - 1; i > 0; --i) { const j = randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } }
 
     // Argument cleanup
     if (deadEndArray === undefined) { deadEndArray = []; }
@@ -3335,7 +3331,7 @@ function $make_maze(w, h, horizontal, vertical, straightness, imperfect, fill, d
     
     imperfect = $Math.min(1, $Math.max(0, imperfect || 0));
     if (fill === undefined) { fill = 1; }
-    let reserveProb = (1 - $Math.min($Math.max(0, fill * 0.9 + 0.1), 1))**1.6;
+    const reserveProb = (1 - $Math.min($Math.max(0, fill * 0.9 + 0.1), 1))**1.6;
 
     if (hWrap) {
         if (hSymmetry) {
@@ -3378,15 +3374,15 @@ function $make_maze(w, h, horizontal, vertical, straightness, imperfect, fill, d
     }
 
     // Carve hallways recursively, starting at the center
-    let stack = [{x: floor(w / 4) * 2 - 1, y: floor(h / 4) * 2 - 1, step: {x: 0, y: 0}}];
+    const stack = [{x: floor(w / 4) * 2 - 1, y: floor(h / 4) * 2 - 1, step: {x: 0, y: 0}}];
     deadEndArray.push(stack[0]);
-    let directions = [{x:-1, y:0}, {x:1, y:0}, {x:0, y:1}, {x:0, y:-1}];
+    const directions = [{x:-1, y:0}, {x:1, y:0}, {x:0, y:1}, {x:0, y:-1}];
 
     // Don't start reserving until a path of at least this length has been carved
     let ignoreReserved = $Math.max(w, h);
 
     function unexplored(x, y) {
-        let c = maze[x][y];
+        const c = maze[x][y];
         return (c === SOLID) || ((c === RESERVED) && (ignoreReserved > 0));
     }
 
@@ -3476,7 +3472,7 @@ function $make_maze(w, h, horizontal, vertical, straightness, imperfect, fill, d
         // Removes the wall at (x, y) if at least one neighbor is also
         // empty
         function remove(x, y) {
-            let a = maze[x][(y + 1) % h], b = maze[x][(y - 1 + h) % h],
+            const a = maze[x][(y + 1) % h], b = maze[x][(y - 1 + h) % h],
                 c = maze[(x + 1) % w][y], d = maze[(x - 1 + w) % w][y];
             if ($Math.min(a, b, c, d) === EMPTY) {
                 set(x, y, EMPTY);
@@ -3492,12 +3488,12 @@ function $make_maze(w, h, horizontal, vertical, straightness, imperfect, fill, d
         // Reconnect single-wall islands
         for (let y = 0; y < h; y += 2) {
             for (let x = 0; x < w; x += 2) {
-                let a = maze[x][(y + 1) % h], b = maze[x][(y - 1 + h) % h],
+                const a = maze[x][(y + 1) % h], b = maze[x][(y - 1 + h) % h],
                     c = maze[(x + 1) % w][y], d = maze[(x - 1 + w) % w][y];
                 
                 if (a === EMPTY && b === EMPTY && c === EMPTY && d === EMPTY) {
                     // This is an island. Restore one adjacent wall at random
-                    let dir = directions[randomInt(4)];
+                    const dir = directions[randomInt(4)];
                     set(x + dir.x, y + dir.y, SOLID);
                 }
             } // x
@@ -3639,7 +3635,7 @@ function $make_maze(w, h, horizontal, vertical, straightness, imperfect, fill, d
     
         for (let x = 0; x < width; ++x) {
             for (let src = old[x], i = (((x + xPhase) & 1) ? hallWidth : wallWidth); i > 0; --i) {
-                let dst = [];
+                const dst = [];
                 for (let y = 0; y < height; ++y) {
                     for (let c = src[y], j = (((y + yPhase) & 1) ? hallWidth : wallWidth); j > 0; --j) {
                         dst.push(c);
@@ -3790,8 +3786,9 @@ function get_map_pixel_color(map, map_coord, min_layer, max_layer_exclusive, rep
 
 
 function $ws_coord_to_map_sprite_coord(map, ws_coord, layer, sprite_coord) {
+    void layer;
     // = transform_ws_to_map_space(map, ws_coord);
-    const map_coord_x = (ws_coord.x - map.offset.x) / map.sprite_size.x,
+    let map_coord_x = (ws_coord.x - map.offset.x) / map.sprite_size.x,
           map_coord_y = (ws_coord.y - map.offset.y) / map.sprite_size.y;
 
     const map_size_x = map.size.x, map_size_y = map.size.y;
@@ -3976,12 +3973,11 @@ function get_map_sprite(map, map_coord, layer, replacement_array) {
         (mx >= 0) && (my >= 0) &&
         (mx < map.size.x) && (my < map.size.y)) {
         // In bounds
-        let sprite = map.layer[layer][mx][my];
+        const sprite = map.layer[layer][mx][my];
         if (replacement_array) {
             for (let i = 0; i < replacement_array.length; i += 2) {
                 if (replacement_array[i] === sprite) {
                     return replacement_array[i + 1];
-                    break;
                 }
             }
         }
@@ -4071,8 +4067,8 @@ function draw_map(map, min_layer, max_layer, replacements, pos, angle, scale, z_
         z_shift = pos.z;
     }
     z_shift = z_shift || 0;
-    let z_pos = (pos.z === undefined) ? z_shift : pos.z;
-    let z_order = z_shift;
+    const z_pos = (pos.z === undefined) ? z_shift : pos.z;
+    const z_order = z_shift;
 
     override_color = override_color ? $colorToUint16(override_color) : 0;
 
@@ -4109,9 +4105,6 @@ function draw_map(map, min_layer, max_layer, replacements, pos, angle, scale, z_
     drawU.x *= scale.x; drawU.y *= scale.x;
     drawV.x *= scale.y; drawV.y *= scale.y;
 
-    const spriteSizeX = map.sprite_size.x;
-    const spriteSizeY = map.sprite_size.y;
-    
     // Handle map wrapping with a 3x3 grid
     const oldDrawOffsetX = $offsetX, oldDrawOffsetY = $offsetY;
     for (let shiftY = -1; shiftY <= +1; ++shiftY) {
@@ -4170,7 +4163,6 @@ function draw_map(map, min_layer, max_layer, replacements, pos, angle, scale, z_
             layerSpriteArrays.length = numLayers;
             layerZOrder.length = numLayers;
             for (let L = min_layer; L <= max_layer; ++L) {
-                const layer = map.layer[L];
                 const i = L - min_layer;
                 
                 layerZOrder[i] = (L * map.z_scale + map.z_offset + z_order - $camera.z) * $scaleZ + $offsetZ;
@@ -4380,7 +4372,7 @@ function draw_disk(pos, radius, color, outline, z) {
     }
     
     const skx = (z_pos * $skewXZ), sky = (z_pos * $skewYZ);
-    let x = (pos.x + skx) * $scaleX + $offsetX, y = (pos.y + sky) * $scaleY + $offsetY;
+    const x = (pos.x + skx) * $scaleX + $offsetX, y = (pos.y + sky) * $scaleY + $offsetY;
     z_pos = z_pos * $scaleZ + $offsetZ;
     z_order = z_order * $scaleZ + $offsetZ;
 
@@ -4685,7 +4677,7 @@ function draw_poly(vertexArray, fill, border, pos, angle, scale, z) {
         const C = $Math.cos($camera.angle),
               S = $Math.sin($camera.angle * rotation_sign());
         
-        let x = Tx - $camera.x, y = Ty - $camera.y;
+        const x = Tx - $camera.x, y = Ty - $camera.y;
         Tx = x * C + y * S; Ty = y * C - x * S;
         angle -= $camera.angle * rotation_sign();
 
@@ -4795,7 +4787,7 @@ function draw_corner_rect(corner, size, fill, outline, z) {
     let t1 = $Math.min(x1, x2), t2 = $Math.max(x1, x2);
     x1 = t1; x2 = t2;
     
-    t1 = $Math.min(y1, y2), t2 = $Math.max(y1, y2);
+    t1 = $Math.min(y1, y2); t2 = $Math.max(y1, y2);
     y1 = t1; y2 = t2;
 
     // Inclusive bounds for open top and left edges at the pixel center samples
@@ -4904,7 +4896,7 @@ function draw_line(A, B, color, z, width) {
         let x = A.x - $camera.x, y = A.y - $camera.y;
         A = {x: (x * C + y * S) * mag_A, y: (y * C - x * S) * mag_A};
         
-        x = B.x - $camera.x, y = B.y - $camera.y;
+        x = B.x - $camera.x; y = B.y - $camera.y;
         B = {x: (x * C + y * S) * mag_B, y: (y * C - x * S) * mag_B};
         
         width = zoomed_width;
@@ -4941,10 +4933,11 @@ function draw_line(A, B, color, z, width) {
 
 function draw_map_span(start, size, map, map_coord0, map_coord1, min_layer, max_layer_exclusive, replacement_array, z, override_color, override_blend, invert_sprite_y, quality) {
     if (size === undefined && 'x' in start && 'y' in start) {
-        return draw_map_span(start.start, start.size, start.map,
-                             start.map_coord0, start.map_coord1, start.min_layer, start.max_layer_exclusive,
-                             start.replacement_array, start.z, start.override_color, start.override_blend,
-                             start.invert_sprite_y, start.quality);
+        draw_map_span(start.start, start.size, start.map,
+                      start.map_coord0, start.map_coord1, start.min_layer, start.max_layer_exclusive,
+                      start.replacement_array, start.z, start.override_color, start.override_blend,
+                      start.invert_sprite_y, start.quality);
+        return;
     }
     
     if ($skipGraphics) { return; }
@@ -5029,8 +5022,8 @@ function draw_map_span(start, size, map, map_coord0, map_coord1, min_layer, max_
     // Compute derivatives before clipping width
     let map_point_x = map_coord0.x;
     let map_point_y = map_coord0.y;
-    let step_x = (map_coord1.x - map_coord0.x) / width
-    let step_y = (map_coord1.y - map_coord0.y) / width;
+    const step_x = (map_coord1.x - map_coord0.x) / width
+    const step_y = (map_coord1.y - map_coord0.y) / width;
 
     // Clip left
     if (x < $clipX1) {
@@ -5307,7 +5300,7 @@ function text_width(font, str, markup) {
         $error('text_width() requires a valid string as the second argument');
     }
 
-    let formatArray = [{font: font, color: 0, shadow: 0, outline: 0, startIndex: 0}];
+    const formatArray = [{font: font, color: 0, shadow: 0, outline: 0, startIndex: 0}];
     if (markup) {
         str = $parseMarkup(str, formatArray);
     }
@@ -5319,7 +5312,7 @@ function text_width(font, str, markup) {
     // against the letter width.
     
     let formatIndex = 0;
-    let offsetIndex = 0;
+    const offsetIndex = 0;
     while ((offsetIndex < formatArray[formatIndex].startIndex) || (offsetIndex > formatArray[formatIndex].endIndex)) { ++formatIndex; }
     let format = formatArray[formatIndex];
 
@@ -5388,12 +5381,13 @@ function $parseMarkupHelper(str, startIndex, stateChanges) {
 
     // Parse the markup
     let text = markup.replace(/^\s*(color|shadow|outline)\s*:\s*(#[A-Fa-f0-9]+|(rgb|rgba|gray|hsv|hsva)\([0-9%., ]+\))\s*/, function (match, prop, value) {
+        void match;
         wasColor = true;
         if (value[0] === '#') {
             value = $parseHexColor(value.substring(1));
         } else {
             // Parse the color specification
-            let i = value.indexOf('(');
+            const i = value.indexOf('(');
 
             // (Could also use $parse's indexing arguments to avoid all of this string work)
             const type = value.substring(0, i).trim();
@@ -5422,6 +5416,7 @@ function $parseMarkupHelper(str, startIndex, stateChanges) {
         // pyxlscript-compiler.js identifierPattern and must be kept
         // in sync.
         text = markup.replace(/^\s*(font|color|shadow|outline)\s*:\s*([Δ]?(?:[_A-Za-z][A-Za-z_0-9]*|[αβγΔδζηθιλμρσϕφχψτωΩ][_0-9]*(?:_[A-Za-z_0-9]*)?))\s+/, function (match, prop, value) {
+            void match;
             let v = window[value];
             if (v === undefined) {
                 $error('Global constant ' + value + ' used in draw_text markup is undefined.');
@@ -5681,7 +5676,6 @@ function $draw_text(offsetIndex, formatIndex, str, formatArray, pos, z_pos, x_al
     x = $Math.round(x - width * (1 + x_align) * 0.5);
 
     // Move back to account for the border and shadow padding
-    if (typeof x_align === 'string') { throw 'bad x'; }
     if (x_align !== +1) { --x; }
 
     switch (y_align) {
@@ -5838,26 +5832,22 @@ function draw_text(font, str, pos, color, shadow, outline, x_align, y_align, z, 
     }
 
     switch (x_align) {
-    case 'middle': case 'center': x_align = 0; break;
+    case undefined: case null: case 'center': x_align = 0; break;
     case 'right':  x_align = +1; break;
     case 'left': x_align = -1; break;
+    case -1: case 0: case +1: break;
     default:
-        if (x_align !== 0 && x_align !== 1 && x_align !== -1) {
-            x_align = 0;
-        }
-        break;
+        $error('draw_text() x_align must be -1, 0, +1, "left", "center", or "right" (was ' + unparse(x_align) + ')');
     }
 
     switch (y_align) {
+    case undefined: case null: case 'center': y_align = 0; break;
     case 'top': y_align = -1; break;
-    case 'center': case 'middle': y_align = 0; break;
     case 'bottom': y_align = +2; break;
     case 'baseline': y_align = +1; break;
+    case -1: case 0: case +1: case +2: break;
     default:
-        if (y_align !== 0 && y_align !== 1 && y_align !== -1 && y_align !== 2) {
-            y_align = 0;
-        }
-        
+        $error('draw_text() y_align must be -1, 0, +1, +2, "top", "center", "baseline", or "bottom" (was ' + unparse(y_align) + ')');
     }
     
     // Debug visualize the markup:
@@ -5990,18 +5980,6 @@ function $onScreenDrawText(str, color, i) {
 }
 
 
-/* Returns a shallow copy */
-function $clone(a) {
-    if (a instanceof Array) {
-        return a.slice();
-    } else if (typeof a === 'Object') {
-        return Object.assign({}, a);
-    } else {
-        return a;
-    }
-}
-
-
 // Slightly faster than $Math.max($Math.min(x, H), L) on Chrome
 function $clamp(x, L, H) {
     return (x < L) ? L : (x > H) ? H : x;
@@ -6010,7 +5988,7 @@ function $clamp(x, L, H) {
 
 function sprite_pixel_color(spr, pos, result) {
     if (! (spr && spr.$spritesheet)) {
-        $error('Called sprite_pixel_color() on an object that was not a sprite asset. (' + unparse(spr) + ')');
+        return $error('Called sprite_pixel_color() on an object that was not a sprite asset. (' + unparse(spr) + ')');
     }
 
     const x = ((spr.scale.x > 0) ? pos.x : (spr.size.x - 1 - pos.x)) | 0;
@@ -6019,6 +5997,7 @@ function sprite_pixel_color(spr, pos, result) {
     if ((x < 0) || (x >= spr.size.x) || (y < 0) || (y >= spr.size.y)) {
         if (result) {
             result.a = result.r = result.g = result.b = 0;
+            return result;
         } else {
             return undefined;
         }
@@ -6064,7 +6043,7 @@ function draw_sprite_corner_rect(CC, corner, size, z) {
     let t1 = $Math.min(x1, x2), t2 = $Math.max(x1, x2);
     x1 = t1; x2 = t2;
     
-    t1 = $Math.min(y1, y2), t2 = $Math.max(y1, y2);
+    t1 = $Math.min(y1, y2); t2 = $Math.max(y1, y2);
     y1 = t1; y2 = t2;
 
     // Lock to the pixel grid before computing offsets
@@ -6221,8 +6200,8 @@ function $maybeApplyPivot(pos, pivot, angle, scale) {
     
     // Raw sprite offset
     // Scale into sprite space
-    let deltaX = pivot.x * $Math.sign($scaleX) * scaleX;
-    let deltaY = pivot.y * $Math.sign($scaleY) * scaleY;
+    const deltaX = pivot.x * $Math.sign($scaleX) * scaleX;
+    const deltaY = pivot.y * $Math.sign($scaleY) * scaleY;
     
     // Rotate into sprite space
     const C = $Math.cos(angle);
@@ -6413,14 +6392,14 @@ function loop(x, lo, hi) {
 
         if (typeof lo === 'object') {
             if (typeof hi === 'object') {
-                for (let key in x) { c[key] = loop(x[key], lo[key], hi[key]); }
+                for (const key in x) { c[key] = loop(x[key], lo[key], hi[key]); }
             } else {
-                for (let key in x) { c[key] = loop(x[key], lo[key], hi); }
+                for (const key in x) { c[key] = loop(x[key], lo[key], hi); }
             }
         } else if (typeof hi === 'object') {
-            for (let key in x) { c[key] = loop(x[key], lo, hi[key]); }
+            for (const key in x) { c[key] = loop(x[key], lo, hi[key]); }
         } else {
-            for (let key in x) { c[key] = loop(x[key], lo, hi); }
+            for (const key in x) { c[key] = loop(x[key], lo, hi); }
         }
         
         return c;
@@ -6465,8 +6444,8 @@ function $toFrame(entity, v, out) {
     const y = v.y - entity.pos.y;
     
     // Rotate
-    let c = $Math.cos(entity.angle * rotation_sign());
-    let s = $Math.sin(entity.angle * rotation_sign());
+    const c = $Math.cos(entity.angle * rotation_sign());
+    const s = $Math.sin(entity.angle * rotation_sign());
     
     if (out === undefined) { out = {x:0, y:0}; }
     
@@ -6489,7 +6468,7 @@ function draw_bounds(entity, color, recurse) {
     const angle = (entity.angle || 0) * rotation_sign();
     const scale = entity.scale || {x: 1, y: 1};
 
-    let pos = $maybeApplyPivot(entity.pos, entity.pivot, entity.angle, scale);
+    const pos = $maybeApplyPivot(entity.pos, entity.pivot, entity.angle, scale);
     
     
     // Bounds:
@@ -6615,7 +6594,7 @@ function $makeRayGridIterator(rayPos, rayDir, rayLength, numCells, cellSize) {
 
     let startsOutside = false;
     let startLocation = {x: it.ray.pos.x, y: it.ray.pos.y};
-    let inside = startLocation.x >= 0 && startLocation.x < numCells.x * cellSize.x &&
+    const inside = startLocation.x >= 0 && startLocation.x < numCells.x * cellSize.x &&
         startLocation.y >= 0 && startLocation.y < numCells.y * cellSize.y;
     
     ///////////////////////////////
@@ -6712,6 +6691,12 @@ function $advanceRayGridIterator(it) {
 
 
 function $default_ray_map_pixel_callback(sprite, sprite_pixel_coord, ws_normal, ray, map, distance, ws_coord, map_coord) {
+    void ws_normal;
+    void ray;
+    void map;
+    void distance;
+    void ws_coord;
+    void map_coord;
     // Inlined optimization of: if (sprite_pixel_color(sprite, sprite_pixel_coord).a >= 0.5) {
     const x = ((sprite.scale.x > 0) ? sprite_pixel_coord.x : (sprite.size.x - 1 - sprite_pixel_coord.x)) | 0;
     const y = ((sprite.scale.y > 0) ? sprite_pixel_coord.y : (sprite.size.y - 1 - sprite_pixel_coord.y)) | 0;
@@ -6958,12 +6943,12 @@ function ray_intersect(ray, obj) {
     
     if (obj.size) {
         // Normalize the direction
-        let inv = 1 / $Math.hypot(ray.dir.x, ray.dir.y);
+        const inv = 1 / $Math.hypot(ray.dir.x, ray.dir.y);
         ray.dir.x *= inv; ray.dir.y *= inv;
         
         if (obj.shape === 'disk') {
             // ray-disk (https://www.geometrictools.com/Documentation/IntersectionLine2Circle2.pdf)
-            let dx = ray.pos.x - pos.x, dy = ray.pos.y - pos.y;
+            const dx = ray.pos.x - pos.x, dy = ray.pos.y - pos.y;
             if (dx * dx + dy * dy * 4 <= $Math.abs(obj.size.x * obj.size.y * scaleX * scaleY)) {
                 // Origin is inside the disk, so instant hit and no need
                 // to look at children
@@ -6991,8 +6976,8 @@ function ray_intersect(ray, obj) {
             }
         } else {
             // Move to the box's translational frame
-            let toriginX = ray.pos.x - pos.x;
-            let toriginY = ray.pos.y - pos.y;
+            const toriginX = ray.pos.x - pos.x;
+            const toriginY = ray.pos.y - pos.y;
             
             // Take the ray into the box's rotational frame
             const angle = (obj.angle || 0) * rotation_sign();
@@ -7075,7 +7060,7 @@ function entity_projected_length(entity, vector, recurse = true) {
     let result = 0;
     
     if (recurse && entity.child_array && entity.child_array.length > 0) {
-        for (let child of entity.child_array) {
+        for (const child of entity.child_array) {
             result += entity_projected_length(child, vector);
         }
     }
@@ -7137,7 +7122,7 @@ function entity_area(entity, recurse = true) {
     let area = 0;
     
     if (recurse && entity.child_array && entity.child_array.length > 0) {
-        for (let child of entity.child_array) {
+        for (const child of entity.child_array) {
             area += entity_area(child);
         }
     }
@@ -7245,6 +7230,9 @@ function random_within_region(region, recurse, rng) {
         // Child case
         const entity_array = [], area_array = [];
         $getDescendants(region, entity_array);
+        if (entity_array.length === 0) {
+            return $error("random_within_region() requires a region or entity");
+        }
 
         // Compute total area
         let total_area = 0;
@@ -7255,12 +7243,13 @@ function random_within_region(region, recurse, rng) {
 
         // Choose proportional to area
         let r = rng(0, total_area);
-        for (let e = 0; e < entity_array.length; ++e) {
+        for (let e = 0; e < entity_array.length - 1; ++e) {
             r -= area_array[e];
-            if (r <= 0 || e === entity_array.length - 1) {
+            if (r <= 0) {
                 return random_within_region(entity_array[e], false, rng);
             }
         }
+        return random_within_region(entity_array[entity_array.length - 1], false, rng);
         
     } else {
         // Single region case
@@ -7377,7 +7366,7 @@ var overlaps = (function() {
         const s = $Math.sin(angle);
 
         let loX =  Infinity, loY =  Infinity;
-        var hiX = -Infinity, hiY = -Infinity;
+        let hiX = -Infinity, hiY = -Infinity;
 
         // Four corners = four combinations of signs. Expand out the
         // vector operations to avoid memory allocation.
@@ -7575,7 +7564,7 @@ function any_button_release(gamepad) {
 function random_truncated_gaussian(mean, std, radius, rng) {
     rng = rng || random;
     if (radius === undefined) { radius = 2.5 * std; }
-    var g = 0;
+    let g = 0;
     do {
         g = random_gaussian(mean, std, rng);
     } while (g < mean - radius || g > mean + radius);
@@ -7593,18 +7582,18 @@ function random_truncated_gaussian2D(mean, std, radius, rng) {
     if (is_number(mean)) { mean = {x: mean, y: mean}; }
     if (is_number(radius)) { radius = {x: radius, y: radius}; }
 
-    var X = std.x / radius.x;
-    var Y = std.y / radius.y;
-    var r;
+    const X = std.x / radius.x;
+    const Y = std.y / radius.y;
+    let r;
     do {
         r = rng();
         if (r > 0) {
             r = $Math.sqrt(-2 * $Math.log(r));
         }
     } while (square(r * X) + square(r * Y) > 1);
-    var q = rng(0, 2 * $Math.PI);
-    var g1 = r * $Math.cos(q);
-    var g2 = r * $Math.sin(q);
+    const q = rng(0, 2 * $Math.PI);
+    const g1 = r * $Math.cos(q);
+    const g2 = r * $Math.sin(q);
     return {x: g1 * std.x + mean.x, y: g2 * std.y + mean.y};
 }
 
@@ -7618,12 +7607,12 @@ function random_gaussian(mean, std, rng) {
         std = 1;
         mean = 0;
     }
-    var r = rng();
+    let r = rng();
     if (r > 0) {
         r = $Math.sqrt(-2 * $Math.log(r));
     }
-    var q = rng(0, 2 * $Math.PI);
-    var g1 = r * $Math.cos(q);
+    const q = rng(0, 2 * $Math.PI);
+    const g1 = r * $Math.cos(q);
     return g1 * std + mean;    
 }
 
@@ -7638,7 +7627,7 @@ function random_gaussian3D(mean, std, rng) {
     }
     if (is_number(std)) { std = {x: std, y: std, z: std}; }
     if (is_number(mean)) { mean = {x: mean, y: mean, z: mean}; }
-    var g = random_gaussian2D(mean, std, rng);
+    const g = random_gaussian2D(mean, std, rng);
     g.z = random_gaussian(mean.z, std.z, rng);
     return g;
 }
@@ -7650,10 +7639,9 @@ function random_truncated_gaussian3D(mean, std, radius, rng) {
     }
     if (is_number(std)) { std = {x: std, y: std, z: std}; }
     if (is_number(mean)) { mean = {x: mean, y: mean, z: mean}; }
-    if (is_number(radius)) { mean = {x: radius, y: radius, z: radius}; }
+    if (is_number(radius)) { radius = {x: radius, y: radius, z: radius}; }
 
-    var center = {x: 0, y: 0, z: 0};
-    var g;
+    let g;
 
     do {
         g = {x: random_gaussian(0, std.x, rng),
@@ -7678,13 +7666,13 @@ function random_gaussian2D(mean, std, rng) {
     if (is_number(std)) { std = {x: std, y: std}; }
     if (is_number(mean)) { mean = {x: mean, y: mean}; }
     
-    var r = rng();
+    let r = rng();
     if (r > 0) {
         r = $Math.sqrt(-2 * $Math.log(r));
     }
-    var q = rng(0, 2 * $Math.PI);
-    var g1 = r * $Math.cos(q);
-    var g2 = r * $Math.sin(q);
+    const q = rng(0, 2 * $Math.PI);
+    const g1 = r * $Math.cos(q);
+    const g2 = r * $Math.sin(q);
     return {x: g1 * std.x + mean.x, y: g2 * std.y + mean.y};
 }
 
@@ -7706,21 +7694,21 @@ function random_sign(rng) {
 function random_on_square(rng) {
     rng = rng || random;
     if (rng() < 0.5) {
-        return {x: random_sign(), y: rng(-1, 1)};
+        return {x: random_sign(rng), y: rng(-1, 1)};
     } else {
-        return {x: rng(-1, 1), y: random_sign()};
+        return {x: rng(-1, 1), y: random_sign(rng)};
     }
 }
 
 function random_on_cube(rng) {
     rng = rng || random;
-    var r = rng() < 1/3;
+    const r = rng();
     if (r < 1/3) {
-        return {x: random_sign(), y: rng(-1, 1), z: rng(-1, 1)};
+        return {x: random_sign(rng), y: rng(-1, 1), z: rng(-1, 1)};
     } else if (r < 2/3) {
-        return {x: rng(-1, 1), y: random_sign(), z: rng(-1, 1)};
+        return {x: rng(-1, 1), y: random_sign(rng), z: rng(-1, 1)};
     } else {
-        return {x: rng(-1, 1), y: rng(-1, 1), z: random_sign()};
+        return {x: rng(-1, 1), y: rng(-1, 1), z: random_sign(rng)};
     }
 }
 
@@ -7839,28 +7827,28 @@ function $makeRng(seed) {
     */
     function _random(lo, hi) {
         // uint64_t s1 = s[0]
-        var s1U = state0U, s1L = state0L;
+        let s1U = state0U, s1L = state0L;
         // uint64_t s0 = s[1]
-        var s0U = state1U, s0L = state1L;
+        const s0U = state1U, s0L = state1L;
 
         // result = s0 + s1
-        var sumL = (s0L >>> 0) + (s1L >>> 0);
-        var resU = (s0U + s1U + (sumL / 2 >>> 31)) >>> 0;
-        var resL = sumL >>> 0;
+        const sumL = (s0L >>> 0) + (s1L >>> 0);
+        const resU = (s0U + s1U + (sumL / 2 >>> 31)) >>> 0;
+        const resL = sumL >>> 0;
         
         // s[0] = s0
         state0U = s0U;
         state0L = s0L;
         
         // - t1 = [0, 0]
-        var t1U = 0, t1L = 0;
+        let t1U = 0, t1L = 0;
         // - t2 = [0, 0]
-        var t2U = 0, t2L = 0;
+        let t2U = 0, t2L = 0;
         
         // s1 ^= s1 << 23;
         // :: t1 = s1 << 23
-        var a1 = 23;
-        var m1 = 0xFFFFFFFF << (32 - a1);
+        const a1 = 23;
+        const m1 = 0xFFFFFFFF << (32 - a1);
         t1U = (s1U << a1) | ((s1L & m1) >>> (32 - a1));
         t1L = s1L << a1;
         // :: s1 = s1 ^ t1
@@ -7872,16 +7860,16 @@ function $makeRng(seed) {
         t1U = s1U ^ s0U;
         t1L = s1L ^ s0L;
         // :: t2 = s1 >> 18
-        var a2 = 18;
-        var m2 = 0xFFFFFFFF >>> (32 - a2);
+        const a2 = 18;
+        const m2 = 0xFFFFFFFF >>> (32 - a2);
         t2U = s1U >>> a2;
         t2L = (s1L >>> a2) | ((s1U & m2) << (32 - a2));
         // :: t1 = t1 ^ t2
         t1U = t1U ^ t2U;
         t1L = t1L ^ t2L;
         // :: t2 = s0 >> 5
-        var a3 = 5;
-        var m3 = 0xFFFFFFFF >>> (32 - a3);
+        const a3 = 5;
+        const m3 = 0xFFFFFFFF >>> (32 - a3);
         t2U = s0U >>> a3;
         t2L = (s0L >>> a3) | ((s0U & m3) << (32 - a3));
         // :: t1 = t1 ^ t2
@@ -7892,12 +7880,12 @@ function $makeRng(seed) {
         state1U = t1U;
         state1L = t1L;
         
-        var r = resU * 2.3283064365386963e-10 + (resL >>> 12) * 2.220446049250313e-16;
+        const r = resU * 2.3283064365386963e-10 + (resL >>> 12) * 2.220446049250313e-16;
         if (hi === undefined) {
             if (lo === undefined) {
                 return r;
             } else {
-                $error("Use random() or random(lo, hi). A single argument is not supported.");
+                return $error("Use random() or random(lo, hi). A single argument is not supported.");
             }
         } else {
             return r * (hi - lo) + lo;
@@ -7911,7 +7899,7 @@ var [random, set_random_seed] = $makeRng(0);
 
 
 function make_random(seed) {
-    const [random, ignore] = $makeRng(seed || (local_time().millisecond * 1e6));
+    const [random] = $makeRng(seed || (local_time().millisecond * 1e6));
     return random;
 }
 
@@ -7948,8 +7936,6 @@ function $stringify(b) {
     } else {
         return b;
     }
-
-    return b;
 }
 
 
@@ -7981,8 +7967,8 @@ function $objectAdd(a, b) {
     const c = a.constructor ? a.constructor() : $Object.create(null);
 
     // avoid hasOwnProperty for speed
-    if (typeof b === 'object') for (const key in a) c[key] = a[key] + b[key];
-    else                       for (const key in a) c[key] = a[key] + b;
+    if (typeof b === 'object') {for (const key in a) {c[key] = a[key] + b[key];}}
+    else                       {for (const key in a) {c[key] = a[key] + b;}}
     
     return c;
 }
@@ -7990,8 +7976,8 @@ function $objectAdd(a, b) {
 function $objectAddMutate(a, b) {
     if (Array.isArray(a) || Array.isArray(b)) { $error('Cannot use += with arrays'); }
     
-    if (typeof b === 'object') for (let key in a) a[key] += b[key];
-    else                       for (let key in a) a[key] += b;
+    if (typeof b === 'object') {for (const key in a) {a[key] += b[key];}}
+    else                       {for (const key in a) {a[key] += b;}}
     return a;
 }
 
@@ -8003,8 +7989,8 @@ function $neg(a) {
 
 function $objectNeg(a) {
     if (Array.isArray(a)) { $error('Cannot use - with arrays'); }
-    let c = a.constructor ? a.constructor() : $Object.create(null);
-    for (let key in a) c[key] = -a[key];
+    const c = a.constructor ? a.constructor() : $Object.create(null);
+    for (const key in a) {c[key] = -a[key];}
     return c;
 }
 
@@ -8022,16 +8008,16 @@ function $objectSub(a, b) {
     if (Array.isArray(a) || Array.isArray(b)) { $error('Cannot use - with arrays'); }
     const c = a.constructor ? a.constructor() : $Object.create(null);
     
-    if (typeof b === 'object') for (const key in a) c[key] = a[key] - b[key];
-    else                       for (const key in a) c[key] = a[key] - b;
+    if (typeof b === 'object') {for (const key in a) {c[key] = a[key] - b[key];}}
+    else                       {for (const key in a) {c[key] = a[key] - b;}}
     
     return c;
 }
 
 function $objectSubMutate(a, b) {
     if (Array.isArray(a) || Array.isArray(b)) { $error('Cannot use -= with arrays'); }
-    if (typeof b === 'object') for (const key in a) a[key] -= b[key];
-    else                       for (const key in a) a[key] -= b;
+    if (typeof b === 'object') {for (const key in a) {a[key] -= b[key];}}
+    else                       {for (const key in a) {a[key] -= b;}}
     return a;
 }
 
@@ -8049,10 +8035,10 @@ function $objectDiv(a, b) {
     if (Array.isArray(a) || Array.isArray(b)) { $error('Cannot use / with arrays'); }    
     const c = a.constructor ? a.constructor() : $Object.create(null);
 
-    if (typeof b === 'object') for (const key in a) c[key] = a[key] / b[key];
+    if (typeof b === 'object') {for (const key in a) {c[key] = a[key] / b[key];}}
     else {
         b = 1 / b;
-        for (const key in a) c[key] = a[key] * b;
+        for (const key in a) {c[key] = a[key] * b;}
     }
     
     return c;
@@ -8060,10 +8046,10 @@ function $objectDiv(a, b) {
 
 function $objectDivMutate(a, b) {
     if (Array.isArray(a) || Array.isArray(b)) { $error('Cannot use /= with arrays'); }    
-    if (typeof b === 'object') for (const key in a) a[key] /= b[key];
+    if (typeof b === 'object') {for (const key in a) {a[key] /= b[key];}}
     else {
         b = 1 / b;
-        for (const key in a) a[key] *= b;
+        for (const key in a) {a[key] *= b;}
     }
     return a;
 }
@@ -8087,16 +8073,16 @@ function $objectMul(a, b) {
     if (Array.isArray(a) || Array.isArray(b)) { $error('Cannot use * with arrays'); }    
     const c = a.constructor ? a.constructor() : $Object.create(null);
 
-    if (typeof b === 'object') for (const key in a) c[key] = a[key] * b[key];
-    else                       for (const key in a) c[key] = a[key] * b;
+    if (typeof b === 'object') {for (const key in a) {c[key] = a[key] * b[key];}}
+    else                       {for (const key in a) {c[key] = a[key] * b;}}
     
     return c;
 }
 
 function $objectMulMutate(a, b) {
     if (Array.isArray(a) || Array.isArray(b)) { $error('Cannot use *= with arrays'); }    
-    if (typeof b === 'object') for (const key in a) a[key] *= b[key];
-    else                       for (const key in a) a[key] *= b;
+    if (typeof b === 'object') {for (const key in a) {a[key] *= b[key];}}
+    else                       {for (const key in a) {a[key] *= b;}}
     return a;
 }
 
@@ -8106,8 +8092,8 @@ function $objectMulMutate(a, b) {
 
 function abs(a) {
     if (typeof a === 'object') {
-        let c = a.constructor ? a.constructor() : $Object.create(null);
-        for (let key in a) c[key] = $Math.abs(a[key]);
+        const c = a.constructor ? a.constructor() : $Object.create(null);
+        for (const key in a) {c[key] = $Math.abs(a[key]);}
         return c;
     } else {
         return $Math.abs(a);
@@ -8119,9 +8105,9 @@ function floor(a, u) {
         const c = a.constructor ? a.constructor() : $Object.create(null);
 
         if (u === undefined) {
-            for (let key in a) c[key] = $Math.floor(a[key]);
+            for (const key in a) {c[key] = $Math.floor(a[key]);}
         } else {
-            for (let key in a) c[key] = $Math.floor(a[key] / u) * u;
+            for (const key in a) {c[key] = $Math.floor(a[key] / u) * u;}
         }
         return c;
     } else if (u === undefined) {
@@ -8136,9 +8122,9 @@ function ceil(a, u) {
     if (typeof a === 'object') {
         const c = a.constructor ? a.constructor() : $Object.create(null);
         if (u === undefined) {
-            for (let key in a) c[key] = $Math.ceil(a[key]);
+            for (const key in a) {c[key] = $Math.ceil(a[key]);}
         } else {
-            for (let key in a) c[key] = $Math.ceil(a[key] / u) * u;
+            for (const key in a) {c[key] = $Math.ceil(a[key] / u) * u;}
         }
         return c;
     } else if (u === undefined) {
@@ -8157,7 +8143,7 @@ function round(a, unit) {
             const c = a.constructor ? a.constructor() : $Object.create(null);
             unit = unit || 1;
             const invUnit = 1 / unit;
-            for (let key in a) c[key] = $Math.round(a[key] * invUnit) * unit;
+            for (const key in a) {c[key] = $Math.round(a[key] * invUnit) * unit;}
             return c;
         }
     } else if (unit !== undefined) {
@@ -8174,8 +8160,8 @@ function round(a, unit) {
 
 function trunc(a) {
     if (typeof a === 'object') {
-        let c = a.constructor ? a.constructor() : $Object.create(null);
-        for (let key in a) c[key] = $Math.trunc(a[key]);
+        const c = a.constructor ? a.constructor() : $Object.create(null);
+        for (const key in a) {c[key] = $Math.trunc(a[key]);}
         return c;
     } else {
         return $Math.trunc(a);
@@ -8184,8 +8170,8 @@ function trunc(a) {
 
 function sign(a) {
     if (typeof a === 'object') {
-        let c = a.constructor ? a.constructor() : $Object.create(null);
-        for (let key in a) c[key] = $Math.sign(a[key]);
+        const c = a.constructor ? a.constructor() : $Object.create(null);
+        for (const key in a) {c[key] = $Math.sign(a[key]);}
         return c;
     } else {
         return $Math.sign(a);
@@ -8382,7 +8368,7 @@ function copy(s, d) {
         if (typeof d !== 'object') { $error("Destination must be an object"); }
         return $Object.assign(d, s);
     } else {
-        $error("Not an array or object");
+        return $error("Not an array or object");
     }
 }
 
@@ -8403,7 +8389,7 @@ function cross(a, b) {
         if (a.length === 2) {
             return a[0] * b[1] - a[1] * b[0];
         } else {
-            let c = a.constructor ? a.constructor() : $Object.create(null);
+            const c = a.constructor ? a.constructor() : $Object.create(null);
             c[0] = a[1] * b[2] - a[2] * b[1];
             c[1] = a[2] * b[0] - a[0] * b[2];
             c[2] = a[0] * b[1] - a[1] * b[0];
@@ -8413,7 +8399,7 @@ function cross(a, b) {
         // 2D
         return a.x * b.y - a.y * b.x;
     } else {
-        let c = a.constructor ? a.constructor() : $Object.create(null);
+        const c = a.constructor ? a.constructor() : $Object.create(null);
         c.x = a.y * b.z - a.z * b.y;
         c.y = a.z * b.x - a.x * b.z;
         c.z = a.x * b.y - a.y * b.x;
@@ -8425,7 +8411,7 @@ function cross(a, b) {
 function dot(a, b) {
     if (typeof a === 'number') { return a * b; }
     let s = 0;
-    for (let key in a) s += a[key] * b[key];
+    for (const key in a) {s += a[key] * b[key];}
     return s;
 }
 
@@ -8454,8 +8440,8 @@ var $superscriptTable = {'0':'⁰', '1':'¹', '2':'²', '3':'³', '4':'⁴', '5'
 // Pads to be two digits with zeros
 function $padZero(n) {
     n = $Math.min($Math.max(0, $Math.floor(n)), 99);
-    if (n < 10) return '0' + n;
-    else        return '' + n;
+    if (n < 10) {return '0' + n;}
+    else        {return '' + n;}
 }
 
 
@@ -8599,9 +8585,9 @@ function format_number(n, fmt) {
     case 'ordinalabbrev':
         n = $Math.round(n);
         switch (n) {
-        case 1: s = '1ˢᵗ';
-        case 2: s = '2ⁿᵈ';
-        case 3: s = '3ʳᵈ';
+        case 1: s = '1ˢᵗ'; break;
+        case 2: s = '2ⁿᵈ'; break;
+        case 3: s = '3ʳᵈ'; break;
         default: s = '' + n + 'ᵗʰ';
         }
         break;
@@ -8683,7 +8669,7 @@ function shuffle(array, rng) {
     // While there remain elements to shuffle...
     for (let i = array.length - 1; i > 0; --i) {
         // Pick a remaining element...
-        let j = random_integer(0, i - 1, rng);
+        const j = random_integer(0, i - 1, rng);
         
         // ...and swap it with the current element.
         const temp = array[i];
@@ -8855,7 +8841,7 @@ function $unparseContainer(
     // Are child nodes expanded by default?
     const childExpansionClass = (N > 5 || indent.length >= INCREASE_INDENT.length) ? 'class="closed"' : '';
     
-    let childMeta = {};
+    const childMeta = {};
     const childIndent = INCREASE_INDENT + indent;
     for (let i = 0; i < N; ++i) {
         const k = isArray ? i : keys[i];
@@ -9024,7 +9010,6 @@ function $unparse(
         return x ? 'true' : 'false';
         
     case 'number':
-        let match;
         if (x === Infinity) {
             return '∞';
         } else if (x === -Infinity) {
@@ -9093,7 +9078,7 @@ function $unparse(
 
 */
 function $isSimplePyxlScriptStruct(object, fields) {
-    if (typeof object !== 'object') { return; }
+    if (typeof object !== 'object') { return false; }
 
     let count = 0;
     for (const key in object) {
@@ -9140,23 +9125,23 @@ function direction(a) {
 
 // Used by min and max (and mid). Assumes 'this' is bound to the corresponding $Math function.
 function $minOrMax(a, b) {
-    const ta = typeof a, tb = typeof b;
-    let allNumbers = (ta === 'number') && (tb === 'number');
+    let ta = typeof a, tb = typeof b;
+    const allNumbers = (ta === 'number') && (tb === 'number');
     const fcn = this;
 
     if (allNumbers || (arguments.length > 2)) {
         // common case on only numbers
         return fcn.apply($Math, arguments);
     } else {
-        if (ta === 'Number') {
+        if (ta === 'number') {
             // Swap, b is the vector
-            let tmp = b; b = a; a = b;
+            let tmp = b; b = a; a = tmp;
             tmp = tb; tb = ta; ta = tmp;
         }
 
-        let c = a.constructor ? a.constructor() : $Object.create(null);
-        if (tb === 'Number') for (let key in a) c[key] = fcn(a[key], b);
-        else                 for (let key in a) c[key] = fcn(a[key], b[key]);
+        const c = a.constructor ? a.constructor() : $Object.create(null);
+        if (tb === 'Number') {for (const key in a) {c[key] = fcn(a[key], b);}}
+        else                 {for (const key in a) {c[key] = fcn(a[key], b[key]);}}
         return $Object.isFrozen(a) ? $Object.freeze(c) : c;
     }
 }
@@ -9164,14 +9149,21 @@ function $minOrMax(a, b) {
 // Handles any number of arguments for Numbers, two
 // arguments for vectors
 function max(a, b) {
+    void a;
+    void b;
     return $minOrMax.apply($Math.max, arguments);
 }
     
 function min(a, b) {
+    void a;
+    void b;
     return $minOrMax.apply($Math.min, arguments);
 }
 
 function mid(a, b, c) {
+    void a;
+    void b;
+    void c;
     return $minOrMax.apply($Math.mid, arguments);
 }
 
@@ -9228,14 +9220,14 @@ function find_min_value(a) {
 function max_value(a) {
     if (typeof a === 'number') { return a; }
     let s = -Infinity;
-    for (let key in a) s = $Math.max(s, a[key]);
+    for (const key in a) {s = $Math.max(s, a[key]);}
     return s;
 }
 
 function min_value(a) {
     if (typeof a === 'number') { return a; }
     let s = Infinity;
-    for (let key in a) s = $Math.min(s, a[key]);
+    for (const key in a) {s = $Math.min(s, a[key]);}
     return s;
 }
 
@@ -10050,16 +10042,16 @@ function smootherstep(start, end, t) {
 function pow(a, b) {
     const ta = typeof a, tb = typeof b;
     if (ta === 'object') {
-        let c = a.constructor ? a.constructor() : $Object.create(null);
+        const c = a.constructor ? a.constructor() : $Object.create(null);
         if (tb === 'number') {
-            for (let key in a) c[key] = $Math.pow(a[key], b);
+            for (const key in a) {c[key] = $Math.pow(a[key], b);}
         } else {
-            for (let key in a) c[key] = $Math.pow(a[key], b[key]);
+            for (const key in a) {c[key] = $Math.pow(a[key], b[key]);}
         }
         return $Object.isFrozen(a) ? $Object.freeze(c) : c;
     } else if ((ta === 'number') && (tb === 'object')) {
-        let c = b.constructor ? b.constructor() : Object.create(null);
-        for (let key in b) c[key] = $Math.pow(a, b[key]);
+        const c = b.constructor ? b.constructor() : Object.create(null);
+        for (const key in b) {c[key] = $Math.pow(a, b[key]);}
         return $Object.isFrozen(a) ? $Object.freeze(c) : c;
     } else {
         return $Math.pow(a, b);
@@ -10088,7 +10080,7 @@ function resized(str, n, pad, right_align) {
 
 function split(str, c, n) {
     if (typeof str !== 'string') {
-        $error('split(str) requires a string. Received ' + (typeof str) + "=" + unparse(str));
+        return $error('split(str) requires a string. Received ' + (typeof str) + "=" + unparse(str));
     } else if (c === undefined || c === '' || (is_number(c) && c <= 0)) {
         
         return Array.from(str);
@@ -10115,6 +10107,7 @@ function split(str, c, n) {
                 result.push(str.substring(0, i));
                 str = str.substring(i + c.length);
                 --n;
+                i = str.indexOf(c);
             }
             
             if (str.length > 0) {
@@ -10132,16 +10125,13 @@ function split(str, c, n) {
 }
 
 
-// default_value is deprecated...use `default` now
-function load_local(key, default_value) {
-    let table = $storage.getItem('GAME_STATE_' + $gameURL);
-    if (! table) { return default_value; }
-    
-    table = JSON.parse(table);
+function load_local(key) {
+    const stored = $storage.getItem('GAME_STATE_' + $gameURL);
+    const table = stored ? JSON.parse(stored) : {};
 
     if (arguments.length === 0) {
         // Return everything except the internal quadplay properties
-        for (let key in table) {
+        for (const key in table) {
             if (key[0] !== '$') {
                 table[key] = parse(table[key]);
             }
@@ -10152,7 +10142,7 @@ function load_local(key, default_value) {
         if (value) {
             return parse(value);
         } else {
-            return default_value;
+            return undefined;
         }
     }
 }
@@ -10170,7 +10160,7 @@ function save_local(key, value) {
     }
 
     if (typeof key === 'object') {
-        for (let k in key) {
+        for (const k in key) {
             save_local(k, key[k]);
         }
         return;
@@ -10210,7 +10200,7 @@ function save_local(key, value) {
 
 
 function string_compress(src) {
-    if (! typeof src === 'string') {
+    if (typeof src !== 'string') {
         $error('string_compress() requires a string. Received ' + (typeof src) + "=" + unparse(src));
     }
 
@@ -10301,10 +10291,10 @@ function set_pan(audio, pan) {
 function find_path(start, goal, costEstimator, edgeCost, getNeighbors, nodeToID, map) {
     if (start === undefined) { $error('The start_node argument to find_path() must not be nil'); }
     if (goal === undefined) { $error('The goal_node argument to find_path() must not be nil'); }
-    if (typeof costEstimator !== 'function') { $error('The estimate_path_cost() argument to find_path() must be a function'); }
-    if (typeof getNeighbors !== 'function') { $error('The get_neighbors() argument to find_path() must be a function'); }
-    if (typeof edgeCost !== 'function') { $error('The edge_cost() argument to find_path() must be a function'); }
-    if (typeof nodeToID !== 'function') { $error('The node_to_ID() argument to find_path() must be a function'); }
+    for (const [f, name] of [[costEstimator, 'estimate_path_cost()'], [getNeighbors, 'get_neighbors()'],
+                             [edgeCost, 'edge_cost()'], [nodeToID, 'node_to_ID()']]) {
+        if (typeof f !== 'function') { $error('The ' + name + ' argument to find_path() must be a function'); }
+    }
     
     // Paths encoded by their last Step paired with expected shortest
     // distance
@@ -10483,8 +10473,8 @@ function set_screen_size(size, private_views) {
         $error('The first argument to set_screen_size() must be an xy()');
     }
 
-    let w = $Math.round(size.x) | 0;
-    let h = $Math.round(size.y) | 0;
+    const w = $Math.round(size.x) | 0;
+    const h = $Math.round(size.y) | 0;
 
     // Check for legal resolutions
     if (private_views) {
@@ -10531,10 +10521,19 @@ function get_previous_mode() {
 }
 
 
-var $lastBecause = {reason: '', location: undefined}
+// The compiler passes SOURCE_LOCATION to every because(). A mode change before the first because() reads this empty location.
+var $lastBecause = {reason: '', location: {url: undefined, line_number: undefined}}
 function because(reason, location) {
     $lastBecause = {reason: reason, location: location};
 }
+
+/* Control transfer from the mode and game-control API to the main loop.
+   The main loop dispatches on which field is present. A `var`, because
+   reloadRuntime() reruns this script in the same frame, where a second
+   class declaration is a SyntaxError. */
+var $ControlSignal = class {
+    constructor(fields) { Object.assign(this, fields); }
+};
 
 function push_mode(mode, ...args) {
     $verifyLegalMode(mode);
@@ -10549,7 +10548,7 @@ function push_mode(mode, ...args) {
     $skipGraphics = false;
     $prevMode = $gameMode;
 
-    $setGameMode(mode, $lastBecause.location?.url, $lastBecause.location?.line_number, $lastBecause);
+    $setGameMode(mode, $lastBecause.location.url, $lastBecause.location.line_number, $lastBecause);
     
     $previousModeGraphicsCommandList = $previousGraphicsCommandList;
 
@@ -10566,25 +10565,25 @@ function push_mode(mode, ...args) {
     $gameMode.$enter.apply(null, args);
 
     $updateHostCodeCopyRuntimeDialogVisiblity();
-    throw {nextMode: mode};
+    throw new $ControlSignal({nextMode: mode});
 }
 
 
 function quit_game() {
     $systemPrint('Quitting the game' + ($lastBecause.reason ? ' because "' + $lastBecause.reason + '"' : ''));
-    throw {quit_game:1};
+    throw new $ControlSignal({quit_game:1});
 }
 
 
 function launch_game(url) {
     $systemPrint('Launching ' + url + ($lastBecause.reason ? ' because "' + $lastBecause.reason + '"' : ''));
-    throw {launch_game:url};
+    throw new $ControlSignal({launch_game:url});
 }
 
 
 function reset_game() {
     $systemPrint('Resetting the game' + ($lastBecause.reason ? ' because "' + $lastBecause.reason + '"' : ''));
-    throw {reset_game:1};
+    throw new $ControlSignal({reset_game:1});
 }
 
 
@@ -10610,7 +10609,7 @@ function pop_mode(...args) {
     if ($modeStack.length === 0) { $error('Cannot pop_mode() from a mode entered by set_mode()'); }
 
     // Run the leave callback on the current mode
-    let old = $gameMode;
+    const old = $gameMode;
     
     // Remove frame hooks from the current mode before switching
     remove_frame_hooks_by_mode(old);
@@ -10620,7 +10619,7 @@ function pop_mode(...args) {
     $previousGraphicsCommandList = $previousModeGraphicsCommandList;
     $previousModeGraphicsCommandList = $previousModeGraphicsCommandListStack.pop();
 
-    $setGameMode($modeStack.pop(), $lastBecause.location?.url, $lastBecause.location?.line_number, $lastBecause);
+    $setGameMode($modeStack.pop(), $lastBecause.location.url, $lastBecause.location.line_number, $lastBecause);
     mode_frames = $mode_framesStack.pop();
     $skipGraphics = false;
 
@@ -10635,7 +10634,7 @@ function pop_mode(...args) {
     }
 
     // Run the pop_mode event on $gameMode if it exists
-    let eventName = '$pop_modeFrom' + old.$name;
+    const eventName = '$pop_modeFrom' + old.$name;
     if ($gameMode[eventName] !== undefined) {
         // repeat here so that the "this" is set correctly to $gameMode
         $iteratorCount = new WeakMap();
@@ -10643,7 +10642,7 @@ function pop_mode(...args) {
     }
 
     $updateHostCodeCopyRuntimeDialogVisiblity();
-    throw {nextMode: $gameMode};
+    throw new $ControlSignal({nextMode: $gameMode});
 }
 
 
@@ -10662,7 +10661,7 @@ function set_mode(mode, ...args) {
     // Remove frame hooks from the current mode before switching
     if ($prevMode) { remove_frame_hooks_by_mode($prevMode); }
     
-    $setGameMode(mode, $lastBecause.location?.url, $lastBecause.location?.line_number, $lastBecause);
+    $setGameMode(mode, $lastBecause.location.url, $lastBecause.location.line_number, $lastBecause);
 
     // Loop nesting is irrelvant, since we're about to leave
     // that scope permanently.
@@ -10691,7 +10690,7 @@ function set_mode(mode, ...args) {
     if ($gameMode.$enter) { $gameMode.$enter.apply(null, args); }
 
     $updateHostCodeCopyRuntimeDialogVisiblity();
-    throw {nextMode: mode};
+    throw new $ControlSignal({nextMode: mode});
 }
 
 
@@ -10703,9 +10702,9 @@ function $verifyLegalMode(mode) {
         // referencing JavaScript's own GeneratorFunction, not ours.
 
         if (mode.$type !== 'mode') {
-            throw 1;
+            throw new Error('Not a valid mode');
         }
-    } catch (e) {
+    } catch {
         $error('Not a valid mode: ' + unparse(mode));
     }
 }
@@ -10796,136 +10795,124 @@ function local_time(args) {
 }
 
 
+/* Running FNV-1a 32-bit hash of $hashCommandList */
+var $commandHashValue = 0x811c9dc5;
+
+function $commandHash(val) {
+    $commandHashValue ^= val >>> 0;
+    $commandHashValue = ($commandHashValue * 0x01000193) >>> 0;
+}
+
+function $commandHashInteger(n) { $commandHash(n | 0); }
+function $commandHashBool(n) { $commandHash(n | 0); }
+function $commandHashNumber(n) { $commandHash((n * 256) | 0); }
+function $commandHashString(s) { for (let i = 0; i < s.length; ++i) { $commandHash(s.charCodeAt(i)); } }
+function $commandHashClip(cmd) { $commandHashInteger(cmd.clipX1); $commandHashInteger(cmd.clipY1); $commandHashInteger(cmd.clipX2); $commandHashInteger(cmd.clipY2); }
+
+
+function $hashRECCommand(cmd) {
+    $commandHashClip(cmd);
+    for (let i = 0; i < cmd.data.length; ++i) {
+        const r = cmd.data[i];
+        $commandHashInteger(r.x1); $commandHashInteger(r.y1); $commandHashInteger(r.x2); $commandHashInteger(r.y2);
+        $commandHashInteger(r.outline); $commandHashInteger(r.fill);
+    }
+}
+
+function $hashCIRCommand(cmd) {
+    $commandHashNumber(cmd.x); $commandHashNumber(cmd.y); $commandHashNumber(cmd.radius);
+    $commandHashInteger(cmd.color); $commandHashInteger(cmd.outline);
+    $commandHashClip(cmd);
+}
+
+function $hashLINCommand(cmd) {
+    $commandHashNumber(cmd.x1); $commandHashNumber(cmd.y1); $commandHashNumber(cmd.x2); $commandHashNumber(cmd.y2);
+    $commandHashInteger(cmd.color);
+    $commandHashNumber(cmd.open1); $commandHashNumber(cmd.open2);
+    $commandHashClip(cmd);
+}
+
+function $hashSPNCommand(cmd) {
+    for (let i = 0; i < cmd.data_length; ++i) { $commandHashInteger(cmd.data[i]); }
+    $commandHashInteger(cmd.data_length);
+    $commandHashInteger(cmd.dx); $commandHashInteger(cmd.dy); $commandHashInteger(cmd.x); $commandHashInteger(cmd.y);
+    $commandHashNumber(cmd.map_x0); $commandHashNumber(cmd.map_y0); $commandHashNumber(cmd.step_x); $commandHashNumber(cmd.step_y);
+    $commandHashInteger(cmd.sprite_size_x); $commandHashInteger(cmd.sprite_size_y);
+    $commandHashInteger(cmd.override_mode); $commandHashBool(cmd.low_res);
+    $commandHashNumber(cmd.override_r); $commandHashNumber(cmd.override_g); $commandHashNumber(cmd.override_b); $commandHashNumber(cmd.override_a);
+}
+
+function $hashPIXCommand(cmd) {
+    for (let i = 0; i < cmd.data.length; ++i) { $commandHashInteger(cmd.data[i]); }
+    if ('data_length' in cmd) { $commandHashInteger(cmd.data_length); }
+}
+
+function $hashSPRCommand(cmd) {
+    $commandHashClip(cmd);
+    for (let i = 0; i < cmd.data.length; ++i) {
+        const s = cmd.data[i];
+        $commandHashNumber(s.x); $commandHashNumber(s.y);
+        $commandHashNumber(s.cornerX); $commandHashNumber(s.cornerY); $commandHashInteger(s.sizeX); $commandHashInteger(s.sizeY);
+        $commandHashNumber(s.angle); $commandHashNumber(s.scaleX); $commandHashNumber(s.scaleY);
+        $commandHashInteger(s.spritesheetIndex);
+        $commandHashNumber(s.opacity);
+        $commandHashInteger(s.override_color);
+        $commandHashBool(s.multiply);
+        $commandHashBool(s.hasAlpha);
+    }
+}
+
+function $hashTXTCommand(cmd) {
+    $commandHashNumber(cmd.x); $commandHashNumber(cmd.y);
+    $commandHashInteger(cmd.width); $commandHashInteger(cmd.height);
+    $commandHashInteger(cmd.color); $commandHashInteger(cmd.outline); $commandHashInteger(cmd.shadow);
+    $commandHashString(cmd.str);
+    $commandHashInteger(cmd.fontIndex);
+    $commandHashClip(cmd);
+}
+
+function $hashPLYCommand(cmd) {
+    for (let i = 0; i < cmd.points.length; ++i) { $commandHashNumber(cmd.points[i]); }
+    $commandHashInteger(cmd.color); $commandHashInteger(cmd.outline);
+    $commandHashClip(cmd);
+}
+
+
+/* For each graphics opcode, the constant hashed first and the function that hashes the
+   rest of the command */
+var $COMMAND_HASH_TABLE = Object.freeze({
+    REC: {opcodeHash: 0x7e7e6e2b, hashCommand: $hashRECCommand},
+    CIR: {opcodeHash: 0x7e7e6e1d, hashCommand: $hashCIRCommand},
+    LIN: {opcodeHash: 0x7e7e6e3b, hashCommand: $hashLINCommand},
+    SPN: {opcodeHash: 0x7e7e6e4b, hashCommand: $hashSPNCommand},
+    PIX: {opcodeHash: 0x7e7e6e2d, hashCommand: $hashPIXCommand},
+    SPR: {opcodeHash: 0x7e7e6e5b, hashCommand: $hashSPRCommand},
+    TXT: {opcodeHash: 0x7e7e6e6b, hashCommand: $hashTXTCommand},
+    PLY: {opcodeHash: 0x7e7e6e7b, hashCommand: $hashPLYCommand}
+});
+
+
 /* endIndex is exclusive */
 function $hashCommandList(commandList, backgroundSpritesheetIndex, backgroundColor16, beginIndex, endIndex) {
-    // Precomputed FNV-1a hashes for opcode names
-    const $HASH_REC = 0x7e7e6e2b; // hashString('REC')
-    const $HASH_CIR = 0x7e7e6e1d; // hashString('CIR')
-    const $HASH_LIN = 0x7e7e6e3b; // hashString('LIN')
-    const $HASH_SPN = 0x7e7e6e4b; // hashString('SPN')
-    const $HASH_PIX = 0x7e7e6e2d; // hashString('PIX')
-    const $HASH_SPR = 0x7e7e6e5b; // hashString('SPR')
-    const $HASH_TXT = 0x7e7e6e6b; // hashString('TXT')
-    const $HASH_PLY = 0x7e7e6e7b; // hashString('PLY')
+    $commandHashValue = 0x811c9dc5;
 
-    let hashValue = 0x811c9dc5;
- 
-    // fnv1a hash 32-bit of this integer
-    function hash(val) {
-        hashValue ^= val >>> 0;
-        hashValue = (hashValue * 0x01000193) >>> 0;
-    }
-
-    // MurmurHash3 32-bit
-    function murmurhash3_32_add(k) {
-        k = Math.imul(k, 0xcc9e2d51);
-        k = (k << 15) | (k >>> 17);
-        k = Math.imul(k, 0x1b873593);
-        hashValue ^= k;
-        hashValue = (hashValue << 13) | (hashValue >>> 19);
-        hashValue = (Math.imul(hashValue, 5) + 0xe6546b64) >>> 0;
-    }
-
-    function hashInteger(n) { hash(n | 0); }
-    function hashBool(n) { hash(n | 0); }
-    function hashNumber(n) { hash((n * 256) | 0); }
-    function hashString(s) { for (let i = 0; i < s.length; ++i) { hash(s.charCodeAt(i)); } }
-    function hashCommand(cmd) {
-        hashNumber(cmd.z);
-
-        switch (cmd.opcode) {
-            case 'REC':
-                hash($HASH_REC);
-                hashInteger(cmd.clipX1); hashInteger(cmd.clipY1); hashInteger(cmd.clipX2); hashInteger(cmd.clipY2);
-                for (let i = 0; i < cmd.data.length; ++i) {
-                    let r = cmd.data[i];
-                    hashInteger(r.x1); hashInteger(r.y1); hashInteger(r.x2); hashInteger(r.y2);
-                    hashInteger(r.outline); hashInteger(r.fill);
-                }
-                break;
-
-            case 'CIR':
-                hash($HASH_CIR);
-                hashNumber(cmd.x); hashNumber(cmd.y); hashNumber(cmd.radius);
-                hashInteger(cmd.color); hashInteger(cmd.outline);
-                hashInteger(cmd.clipX1); hashInteger(cmd.clipY1); hashInteger(cmd.clipX2); hashInteger(cmd.clipY2);
-                break;
-
-            case 'LIN':
-                hash($HASH_LIN);
-                hashNumber(cmd.x1); hashNumber(cmd.y1); hashNumber(cmd.x2); hashNumber(cmd.y2);
-                hashInteger(cmd.color);
-                hashNumber(cmd.open1); hashNumber(cmd.open2);
-                hashInteger(cmd.clipX1); hashInteger(cmd.clipY1); hashInteger(cmd.clipX2); hashInteger(cmd.clipY2);
-                break;
-
-            case 'SPN':
-                hash($HASH_SPN);
-                for (let i = 0; i < cmd.data_length; ++i) { hashInteger(cmd.data[i]); }
-                hashInteger(cmd.data_length);
-                hashInteger(cmd.dx); hashInteger(cmd.dy); hashInteger(cmd.x); hashInteger(cmd.y);
-                hashNumber(cmd.map_x0); hashNumber(cmd.map_y0); hashNumber(cmd.step_x); hashNumber(cmd.step_y);
-                hashInteger(cmd.sprite_size_x); hashInteger(cmd.sprite_size_y);
-                hashInteger(cmd.override_mode); hashBool(cmd.low_res);
-                hashNumber(cmd.override_r); hashNumber(cmd.override_g); hashNumber(cmd.override_b); hashNumber(cmd.override_a);
-                break;
-
-            case 'PIX':
-                hash($HASH_PIX);
-                for (let i = 0; i < cmd.data.length; ++i) { hashInteger(cmd.data[i]); }
-                if ('data_length' in cmd) { hashInteger(cmd.data_length); }
-                break;
-
-            case 'SPR':
-                hash($HASH_SPR);
-                hashInteger(cmd.clipX1); hashInteger(cmd.clipY1); hashInteger(cmd.clipX2); hashInteger(cmd.clipY2);
-                for (let i = 0; i < cmd.data.length; ++i) {
-                    const s = cmd.data[i];
-                    hashNumber(s.x); hashNumber(s.y);
-                    hashNumber(s.cornerX); hashNumber(s.cornerY); hashInteger(s.sizeX); hashInteger(s.sizeY);
-                    hashNumber(s.angle); hashNumber(s.scaleX); hashNumber(s.scaleY);
-                    hashInteger(s.spritesheetIndex);
-                    hashNumber(s.opacity);
-                    hashInteger(s.override_color);
-                    hashBool(s.multiply);
-                    hashBool(s.hasAlpha);
-                }
-                break;
-
-            case 'TXT':
-                hash($HASH_TXT);
-                hashNumber(cmd.x); hashNumber(cmd.y);
-                hashInteger(cmd.width); hashInteger(cmd.height);
-                hashInteger(cmd.color); hashInteger(cmd.outline); hashInteger(cmd.shadow);
-                hashString(cmd.str);
-                hashInteger(cmd.fontIndex);
-                hashInteger(cmd.clipX1); hashInteger(cmd.clipY1); hashInteger(cmd.clipX2); hashInteger(cmd.clipY2);
-                break;
-
-            case 'PLY':
-                hash($HASH_PLY);
-                for (let i = 0; i < cmd.points.length; ++i) { hashNumber(cmd.points[i]); }
-                hashInteger(cmd.color); hashInteger(cmd.outline);
-                hashInteger(cmd.clipX1); hashInteger(cmd.clipY1); hashInteger(cmd.clipX2); hashInteger(cmd.clipY2);
-                break;
-
-            default:
-                throw new Error('Unknown graphics opcode in $hashCommandList: ' + cmd.opcode);
-        }
-    }
-    
     if (beginIndex === 0) {
-        hashInteger(backgroundSpritesheetIndex);
-        hashInteger(backgroundColor16);
-        hashInteger($SCREEN_WIDTH);
-        hashInteger($SCREEN_HEIGHT);
+        $commandHashInteger(backgroundSpritesheetIndex);
+        $commandHashInteger(backgroundColor16);
+        $commandHashInteger($SCREEN_WIDTH);
+        $commandHashInteger($SCREEN_HEIGHT);
     }
 
     for (let i = beginIndex; i < endIndex; ++i) {
-        hashCommand(commandList[i]);
+        const cmd = commandList[i];
+        const entry = $COMMAND_HASH_TABLE[cmd.opcode];
+        if (! entry) { throw new Error('Unknown graphics opcode in $hashCommandList: ' + cmd.opcode); }
+        $commandHashNumber(cmd.z);
+        $commandHash(entry.opcodeHash);
+        entry.hashCommand(cmd);
     }
 
-    return hashValue >>> 0;
+    return $commandHashValue >>> 0;
 }
 
 /**

@@ -91,7 +91,7 @@ if (useIDE) {
             text = text.replaceAll('\r', '');
 
             const matchIterator = text.matchAll(/`([A-Za-z_][A-Za-z0-9_]*)\(.*\)`[ \t]*\n:/g);
-            for (let match of matchIterator) {
+            for (const match of matchIterator) {
                 const api = match[1];
                 
                 documentationBuiltInAPIOverloads[api] =
@@ -169,6 +169,7 @@ const noDocumentationTable = {
 
 /* Called from maybeShowDocumentationForToken */
 function showDocumentation(api, type) {
+    void type;
     // Suppress trivial APIs
     if (noDocumentationTable[api]) { return; }
     
@@ -177,13 +178,12 @@ function showDocumentation(api, type) {
         {index: documentationBuiltInAPIOverloads, iframeName: 'manual',     callback: onShowManual},
     ];
 
-    for (let source of sources) {
+    for (const source of sources) {
         const numOverloads = source.index[api];
         if (numOverloads) {
             const iframe = document.getElementById(source.iframeName);
             
-            // Safety check: ensure iframe exists and is loaded
-            if (!iframe || !iframe.contentWindow || !iframe.contentWindow.location) {
+            if (!iframe.contentWindow || !iframe.contentWindow.location) {
                 console.warn(`Iframe ${source.iframeName} not ready for API ${api}`);
                 continue;
             }

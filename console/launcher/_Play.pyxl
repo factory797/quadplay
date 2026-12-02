@@ -82,8 +82,8 @@ def manage_tabs():
         
         // Make active on mouse hover
         if overlaps(touch, {pos: pos, size: tab_size}) and tab_index != t:
-            // TODO: Cannot directly change the tab index because
-            // of push/pop mode; they are designed to only change sequentially
+            // TODO: Set the tab index directly. Push/pop mode changes
+            // tabs only one step at a time, so this call is disabled
             //set_tab_index(t)
     
         if t == tab_index + 1:
@@ -123,7 +123,7 @@ def manage_games_tab():
    
     const game = game_array[gameIndex]
 
-    // Render at 15 fps (60 / 4) for 60 frames = 4 seconds
+    // Play the preview animation at a quarter of the frame rate, looping
     const t = floor((mode_frames - modeFrameShift) / 4) mod 60
     const x = 99
     const pos = xy(x + SCREEN_SIZE.x / 4, SCREEN_SIZE.y / 4 + 66)

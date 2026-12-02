@@ -1,4 +1,3 @@
-/// <reference path="api_index.js" />
 // Find the call that is open at a position of a Pyxlscript document, for signature help and object-argument fields.
 //
 // Pass `lines` as the document after `Definitions.mask`, split at line breaks, so that strings and comments are blank and

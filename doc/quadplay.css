@@ -1,29 +1,19 @@
-/* quadplay✜ documentation stylesheet, the other half of quadplay.js.
+/* quadplay✜ documentation stylesheet, used with quadplay.js.
 
-   This file holds only what markdeepOptions cannot say: the custom properties
-   the layout is written against, pseudo-elements, media queries, and the
-   classes the manual's own markup uses. Everything with a name in the style
-   vocabulary — the body, headings, links, code, listings and tables —
-   is in quadplay.js.
-
-   It was three files. slate.css was a dark template written before Markdeep had
-   a dark scheme of its own; almost all of it — the page and body colors, the
-   diagram strokes, the table shading and rules, the listing panel, the inline
-   code color, the whole highlight.js color block, the admonition boxes and the
-   white headings — is what the default stylesheet now produces from its own
-   dark scheme, so it is gone rather than restated. What survived of slate.css
-   and manual.css is below. */
+   quadplay.js styles the body, headings, links, code, listings, and tables
+   through markdeepOptions. This file contains the custom properties for the
+   layout, the pseudo-elements, the media queries, and the classes in the
+   manual's own markup. */
 
 :root {
     --nav-size: 200px;
-    /* The manual's tables and listings are wide, so it takes most of the window
-       rather than a prose measure. */
+    /* The manual's tables and listings are wide, so the article takes most of
+       the window. */
     --content-max-width: 1400px;
 
-    /* A listing is a panel lifted off the page, ruled in grey. Inline code
-       takes no panel at all: a signature in running prose is nearly all code,
-       and chipping every span of it turns a sentence into a row of boxes. The
-       two are separate variables for exactly this. */
+    /* A listing has a dark panel with a grey rule. Inline code has a
+       transparent background, because a signature in running prose is mostly
+       code, and a panel on every span breaks the sentence into boxes. */
     --code-background: #202020;
     --inline-code-background: transparent;
     --listing-line: #777;
@@ -64,8 +54,8 @@ img {
     margin-top: 30px;
 }
 
-/* A header that carries no section number has no name in the vocabulary, so the
-   sizes the h2 through h6 keys set have to be repeated for it. */
+/* Markdeep gives a header without a section number its own class, which the
+   h2 through h6 keys do not style, so these rules repeat their sizes. */
 .md .nonumberh2 { font-size: 175% }
 .md .nonumberh3 { font-size: 150% }
 .md .nonumberh4, .md .nonumberh5, .md .nonumberh6 { font-size: 120% }
@@ -102,15 +92,15 @@ img {
     text-shadow: 0px 1px 2px rgba(0,0,0,0.5);
 }
 
-/* A link's own code spans take the link color rather than the code color, in
-   the article and in the syntax-highlighted signatures the API pages link. */
+/* A link's own code spans take the link color, in the article and in the
+   syntax-highlighted signatures the API pages link. */
 .md a:link code, .md a:visited code,
 a code .hljs-keyword, a code .hljs-built_in, a code .hljs-selector-tag {
     color: #80bfff !important;
 }
 
-/* A listing's code is plain: the panel and the syntax colors are the listing's,
-   not the inline code chip's. */
+/* A listing's code is plain: the panel and the syntax colors are the listing's
+   own. */
 .md pre.listing code {
     font-weight: unset;
     background: none;

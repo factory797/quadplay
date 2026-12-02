@@ -1,4 +1,7 @@
+# Python standard library
 import os
+
+# quadplay
 import workjson
 
 
@@ -8,7 +11,7 @@ def detect_default_game():
     return os.path.basename(os.getcwd())
 
 
-def load_game_json(game):
+def load_game_json(game: str) -> dict:
     if not game.endswith(".json"):
         game += ".game.json"
 
@@ -16,15 +19,12 @@ def load_game_json(game):
         with open(game, 'r') as fi:
             game_data = workjson.loads(fi.read())
     except IOError:
-        raise RuntimeError(
-            "ERROR: no json file for game '{}' found.  Use the -g flag to "
-            "pass the the game in.\n".format(game)
-        )
+        raise RuntimeError("ERROR: no json file for game '{}' found.  Use the -g flag to pass the game in.\n".format(game))
 
     return game_data
 
 
-def write_game_json(game, game_data):
+def write_game_json(game: str, game_data: dict):
     """write game_data to game"""
 
     if not game.endswith(".json"):

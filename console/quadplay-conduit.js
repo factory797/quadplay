@@ -43,7 +43,7 @@ const conduitNetwork = {
     open_conduits: new Set(),
 
     // Queue of incoming PeerJS connections for single conduits that reference this node's
-    // netid. These are held until conduit_listen() is called to create the appropriate conduit.
+    // netid. These are delayed until conduit_listen() is called to create the appropriate conduit.
     listen_queue: [],
 
     // Configurable logging function
@@ -98,7 +98,7 @@ conduitNetwork.init = function init(node_netid) {
     }
 
     if (! node_netid.startsWith('node_netid ')) {
-        throw 'Illegal node_netid';
+        throw new Error('Illegal node_netid');
     }
    
     // Store the node netid for immediate access
@@ -416,7 +416,7 @@ conduitNetwork.conduit_listen = function conduit_listen(netid = conduitNetwork.n
 conduitNetwork.conduit_send = function conduit_send(conduit, message) {
     const packet = serialize(message, quadplaySerializeTransform);
     // Send to everyone (which for a single connection is one element)
-    for (const [netid, dataconnection] of Object.entries(conduit.$peer_dataconnection_table)) {
+    for (const dataconnection of Object.values(conduit.$peer_dataconnection_table)) {
         if (dataconnection.open) {
             dataconnection.send(packet);
         }
@@ -434,13 +434,13 @@ conduitNetwork.conduit_iterate = function conduit_iterate(conduit, message_handl
         
         switch (event.type) {
         case 'join':
-            join_handler?.(event.node_netid, conduit);
+            if (join_handler) { join_handler(event.node_netid, conduit); }
             break;
         case 'message':
-            message_handler?.(event.data, (conduit.$kind === 'node') ? conduit.netid : event.node_netid, conduit);  
+            if (message_handler) { message_handler(event.data, (conduit.$kind === 'node') ? conduit.netid : event.node_netid, conduit); }
             break;
         case 'leave':
-            leave_handler?.(event.node_netid, conduit);
+            if (leave_handler) { leave_handler(event.node_netid, conduit); }
             break;
         default:
             console.error('conduit_iterate: Unknown event type:', event.type);
@@ -578,7 +578,8 @@ function register_incoming_connection(peerjs_dataconnection) {
     
     // Find the single conduit that should handle this connection using metadata
     let target_conduit = null;
-    const conduit_netid = peerjs_dataconnection.metadata?.conduit_netid;
+    const metadata = peerjs_dataconnection.metadata;
+    const conduit_netid = metadata ? metadata.conduit_netid : undefined;
     
     if (! conduit_netid) {
         conduitNetwork.log('No conduit_netid in connection metadata from:', peer_id);
@@ -633,6 +634,17 @@ function connect_to_discovery_server(conduit, group_netid) {
     // The connection to the discovery server
     conduit.$discovery_dataconnection = conduitNetwork.peer.connect(discovery_server_peerjs_id, {reliable: true, metadata: {}});
 
+    // Explicit timeout since PeerJS connections appear to sometimes hang without firing failure callbacks
+    const timeoutId = setTimeout(function discoveryTimeout() {
+        if (conduit.$status === 'pending') {
+            // Create a timeout error that matches PeerJS error structure and call our error handler directly
+            conduit.$discovery_error_callback({
+                type: 'network',
+                message: 'Connection timeout after ' + conduitNetwork.DISCOVERY_CONNECTION_TIMEOUT_SECONDS + ' seconds'
+            });
+        }
+    }, conduitNetwork.DISCOVERY_CONNECTION_TIMEOUT_SECONDS * 1000);
+
     // Success handler
     conduit.$discovery_dataconnection.on('open', function () {
         clearTimeout(timeoutId);
@@ -659,20 +671,8 @@ function connect_to_discovery_server(conduit, group_netid) {
         });
     });
 
-
-    // Explicit timeout since PeerJS connections appear to sometimes hang without firing failure callbacks
-    const timeoutId = setTimeout(function discoveryTimeout() {
-        if (conduit.$status === 'pending') {
-            // Create a timeout error that matches PeerJS error structure and call our error handler directly
-            conduit.$discovery_error_callback({
-                type: 'network',
-                message: 'Connection timeout after ' + conduitNetwork.DISCOVERY_CONNECTION_TIMEOUT_SECONDS + ' seconds'
-            });
-        }
-    }, conduitNetwork.DISCOVERY_CONNECTION_TIMEOUT_SECONDS * 1000);
-
-
     conduit.$discovery_error_callback = function (err) {
+        void err;
         clearTimeout(timeoutId);
         // By the time that this error arrived, the connection attempt was no longer pending
         if (conduit.$status === 'closed') {
@@ -774,6 +774,7 @@ function launch_discovery_server(conduit, group_netid, callback) {
     };
     
     conduit.$discovery_server.peer.on('open', function (peerjs_id) {
+        void peerjs_id;
         conduitNetwork.log(`Successfully created discovery server for "<code>${group_netid}</code>"`);
         if (callback) { callback(); }
     });
@@ -888,7 +889,7 @@ function peerid_to_netid(peerid) {
         const netid = combined.substring(0, combined.length - conduitNetwork.game_uuid.length);
         
         return netid;
-    } catch (error) {
+    } catch {
         // If decoding fails, fall back to stored netid
         return conduitNetwork.node_netid || '';
     }

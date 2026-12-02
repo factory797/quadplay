@@ -250,7 +250,7 @@ def drawBuildings():
    for sprite, pos, shadowShape ∊ ob ∊ buildingArray:
       draw_sprite({sprite: sprite, pos: pos, z: 4})
 
-      // Shadow points shared by both shapes
+      // Corners shared by the triangle and rectangle shadows
       const LL = xy(pos.x - ½ sprite.size.x + ½, pos.y - ½ sprite.size.y + ½)
       const LR = xy(pos.x + ½ sprite.size.x, LL.y)
       const UR = xy(LR.x, pos.y + ½ sprite.size.y - 2)

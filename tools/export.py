@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 # -*- python -*-
 
-import argparse, sys, os, types, shutil, tempfile, stat, workjson, fnmatch, hashlib, io, json, re, urllib.request, urllib.error, zipfile, importlib.util
+# Python standard library
+import argparse, sys, os, types, shutil, tempfile, stat, fnmatch, hashlib, io, json, re, urllib.request, urllib.error, zipfile, importlib.util
+from typing import Optional
+
+import workjson
 from quaddepend import quaddepend, depend_asset
 
 # This implementation needs f-strings from Python 3.6
@@ -13,19 +17,19 @@ from dependencies import os_dependencies
 
 # Returns a list of dependencies and the
 # title of the game as a tuple
-def get_game_dependency_list(args, game_path):
+def get_game_dependency_list(args: argparse.Namespace, game_path: str) -> tuple[list[str], Optional[str]]:
    # Include the OS dependencies unless standalone
    depends = []   
-   title = 'Game'
+   title = None
    
-   def callback(filename):
+   def callback(filename: str) -> None:
       depends.append(os.path.join(os.path.dirname(game_path), filename))
       
-   def title_callback(t):
+   def title_callback(t: Optional[str]) -> None:
       nonlocal title
       title = t
 
-   qdargs = types.SimpleNamespace()
+   qdargs = argparse.Namespace()
    qdargs.allow_quad = not args.noquad
    qdargs.noquad     = False
    qdargs.nogame     = False
@@ -48,7 +52,7 @@ def get_game_dependency_list(args, game_path):
    return (depends, title)
 
 
-def write_text_file(filename, contents):
+def write_text_file(filename: str, contents: str) -> None:
    f = open(filename, 'wt')
    f.write(contents)
    f.close()
@@ -201,140 +205,152 @@ def generate_remote(args: argparse.Namespace, out_path: str, game_path: str, gam
    
 
    
-def export(args):
-   game_path = None
-
-   if args.game:
-      game_path = os.path.abspath(args.game)
-   else:
-      game_path = os.getcwd()
+def resolve_game_path(args: argparse.Namespace) -> str:
+    """The absolute path of the game.json named by args.game, or in the current directory.
+    Exits when it does not exist."""
+    game_path = os.path.abspath(args.game) if args.game else os.getcwd()
       
-   # Handle the case where the argument does not end
-   # in .game.json because it is a path
-   if not game_path.endswith('.game.json'):
-      game_path = os.path.join(game_path, os.path.basename(os.path.join(game_path, '')[:-1]) + '.game.json')
+    # Handle the case where the argument does not end
+    # in .game.json because it is a path
+    if not game_path.endswith('.game.json'):
+        game_path = os.path.join(game_path, os.path.basename(os.path.join(game_path, '')[:-1]) + '.game.json')
+
+    if not os.path.isfile(game_path):
+        print('ERROR: ' + game_path + ' not found.\nChange directory to your game directory or use the -g argument.')
+        sys.exit(-3)
+    return game_path
 
 
-   if not os.path.isfile(game_path):
-      print('ERROR: ' + game_path + ' not found.\nChange directory to your game directory or use the -g argument.')
-      sys.exit(-3)
-      
-   if not args.outpath and not args.zipfile:
-      args.zipfile = os.path.basename(game_path).replace('.game.json', '.zip')
-   
-   out_path = args.outpath
+def prepare_out_path(args: argparse.Namespace, out_path: str, is_temporary: bool):
+    """Empty `out_path` when --force is given and create it. Raises when it exists without --force,
+    unless it is the temporary directory for a zipfile."""
+    if os.path.exists(out_path):
+        if args.force:
+            shutil.rmtree(out_path)
+        elif not is_temporary:
+            raise RuntimeError(
+                f"Path '{out_path}' exists.  To overwrite use the --force option.")
 
-   if args.zipfile:
-      # Make a temporary output. This will be deleted automatically
-      # by python when tempdir goes out of scope at the end of export()
-      tempdir = tempfile.TemporaryDirectory()
-      out_path = tempdir.name
-   else:
-       tempdir = None
-   
-   # Will be read from the JSON file
-   game_title = ''
-   
-   # Strip from source
-   base_path = os.path.join(os.path.dirname(game_path), '')
-   
-   # Add to dest
-   out_subdir = os.path.basename(os.path.dirname(game_path))
+    # Create out_path if it does not exist
+    if not os.path.isdir(out_path):
+        if args.dry_run: print('mkdir -p ' + out_path)
+        else: os.makedirs(out_path, exist_ok = True)
 
-   out_url = out_subdir + '/' + os.path.basename(game_path)
 
-   args.quadpath = engine_quadpath(args)
+def copy_console(args: argparse.Namespace, out_path: str):
+    """Recursively copy everything from 'console/' to out_path. Do this before copying
+    individual dependencies because shutil.copytree can't take the dirs_exist_ok=True
+    parameter until Python 3.8 and the dependencies create the console dir."""
+    if args.dry_run:
+        print('cp -r ' + os.path.join(args.quadpath, 'console') + ' ' + os.path.join(out_path, ''))
+        for f in CONSOLE_IGNORE_FILES:
+            print('rm -rf ' + os.path.join(out_path, 'console/' + f))
+    else:             
+        shutil.copytree(os.path.join(args.quadpath, 'console'),
+                        os.path.join(out_path, 'console'),
+                        ignore = console_ignore(args.quadpath))
 
-   (game_dependency_list, game_title) = get_game_dependency_list(args, game_path)
 
-   if os.path.exists(out_path):
-       if args.force:
-           shutil.rmtree(out_path)
-       elif not tempdir:
-           raise RuntimeError(
-               f"Path '{out_path}' exists.  To overwrite use the "
-               "--force option.")
+def copy_dependencies(args: argparse.Namespace, game_dependency_list: list, game_path: str, out_path: str):
+    """Copy each dependency to out_path. Game files go under the game's directory name and
+    quadplay files keep their path relative to the quadplay directory."""
+    # Strip from source
+    base_path = os.path.join(os.path.dirname(game_path), '')
+    # Add to dest
+    out_subdir = os.path.basename(os.path.dirname(game_path))
 
-   # Create out_path if it does not exist
-   if not os.path.isdir(out_path):
-       if args.dry_run: print('mkdir -p ' + out_path)
-       else: os.makedirs(out_path, exist_ok = True)
-   
-   if not args.noquad:
-      # Recursively copy everything from 'console/' to out_path
-      # Do this before copying individual dependencies because
-      # shutil.copytree can't take the dirs_exist_ok=True parameter
-      # until Python 3.8 and the dependencies create the console dir
-      if args.dry_run:
-         print('cp -r ' + os.path.join(args.quadpath, 'console') + ' ' + os.path.join(out_path, ''))
-         for f in CONSOLE_IGNORE_FILES:
-             print('rm -rf ' + os.path.join(out_path, 'console/' + f))
-      else:             
-          shutil.copytree(os.path.join(args.quadpath, 'console'),
-                          os.path.join(out_path, 'console'),
-                          ignore = console_ignore(args.quadpath))
-      
-      generate_standalone(args, out_path, out_url, game_title, game_path)
-   else:
-      generate_remote(args, out_path, out_url, game_title, game_path)
-
-      
-   for src in game_dependency_list:
-      if src.startswith(base_path):
-         dst = os.path.join(out_path, out_subdir, src[len(base_path):])
-      elif src.startswith(args.quadpath):
-         dst = os.path.join(out_path, src[len(args.quadpath)+1:])
-      else:
-         dst = os.path.join(out_path, src)
+    for src in game_dependency_list:
+        if src.startswith(base_path):
+            dst = os.path.join(out_path, out_subdir, src[len(base_path):])
+        elif src.startswith(args.quadpath):
+            dst = os.path.join(out_path, src[len(args.quadpath)+1:])
+        else:
+            dst = os.path.join(out_path, src)
          
-      dir = os.path.dirname(dst)
-      # Makedirs as needed, but don't print on every single file in the dry_run
-      if not os.path.isdir(dir) and not args.dry_run:
-         os.makedirs(dir, exist_ok = True)
+        dst_dir = os.path.dirname(dst)
+        # Makedirs as needed, but don't print on every single file in the dry_run
+        if not os.path.isdir(dst_dir) and not args.dry_run:
+            os.makedirs(dst_dir, exist_ok = True)
 
-      if args.dry_run: print('cp ' + src + ' ' + dst)
-      else: shutil.copy2(src, dst)
+        if args.dry_run: print('cp ' + src + ' ' + dst)
+        else: shutil.copy2(src, dst)
 
+
+def make_world_readable(args: argparse.Namespace, out_path: str):
+    """Make every directory readable and traversable by all users and every file readable by
+    all users. The owner can write both, so that the temp dir can be deleted as well."""
+    if args.dry_run:
+        print('chmod -R uga+r ' + os.path.join(out_path, '*'))
+        return
+
+    dir_mode = stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH
+    file_mode = stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH
+    for root, dirs, files in os.walk(out_path):
+        for name in dirs:
+            try:
+                os.chmod(os.path.join(root, name), dir_mode)
+            except OSError:
+                print('Warning: could not set directory permissions on', os.path.join(root, name))
+
+        for name in files:
+            try:
+                os.chmod(os.path.join(root, name), file_mode)
+            except OSError:
+                print('Warning: could not set read permission on', os.path.join(root, name))
+
+
+def write_zipfile(args: argparse.Namespace, out_path: str):
+    """Zip the contents of out_path into args.zipfile."""
+    if args.dry_run:
+        print('zip -c ' + args.zipfile + ' ' + out_path)
+        return
+
+    # Delete the file if it exists so that we won't zip it into itself
+    if os.path.isfile(args.zipfile): os.remove(args.zipfile)
+    # root_dir leaves the working directory unchanged. The quadplay server runs export
+    # on a request thread, and every thread shares the working directory.
+    shutil.make_archive(os.path.abspath(os.path.splitext(args.zipfile)[0]), 'zip', root_dir = out_path)
+    print('Generated ' + os.path.abspath(args.zipfile))
+
+
+def export(args: argparse.Namespace) -> None:
+    game_path = resolve_game_path(args)
       
-   # Make everything world-readable
-   if args.dry_run:
-       print('chmod -R uga+r ' + os.path.join(out_path, '*'))
-   else:
-       for root, dirs, files in os.walk(out_path):
-           # Make dirs readable and executable. Make them user writable
-           # so that the temp dir can be deleted as well!
-           for name in dirs:
-               try:
-                   os.chmod(os.path.join(root, name),
-                            stat.S_IRUSR | stat.S_IROTH | stat.S_IRGRP |
-                            stat.S_IXUSR | stat.S_IXGRP | stat.S_IRWXO |
-                            stat.S_IWUSR)
-               except:
-                  pass
+    if not args.outpath and not args.zipfile:
+        args.zipfile = os.path.basename(game_path).replace('.game.json', '.zip')
+   
+    # A zipfile is built in a temporary output. Python deletes it
+    # when tempdir goes out of scope at the end of export()
+    tempdir = tempfile.TemporaryDirectory() if args.zipfile else None
+    out_path = tempdir.name if tempdir else args.outpath
+   
+    out_url = os.path.basename(os.path.dirname(game_path)) + '/' + os.path.basename(game_path)
 
-           # Make files readable
-           for name in files:
-               try:
-                   os.chmod(os.path.join(root, name), stat.S_IRUSR | stat.S_IROTH | stat.S_IRGRP | stat.S_IWUSR)
-               except:
-                   print('Warning: could not set read permission on', os.path.join(root, name))
+    args.quadpath = engine_quadpath(args)
 
-         
-   if args.zipfile:
-      # Construct the zipfile
-      if args.dry_run: print('zip -c ' + args.zipfile + ' ' + out_path)
-      else:
-         # Delete the file if it exists so that we won't zip it into itself
-         if os.path.isfile(args.zipfile): os.remove(args.zipfile)
-         old_dir = os.getcwd()
-         os.chdir(out_path)
-         shutil.make_archive(os.path.join(old_dir, os.path.splitext(args.zipfile)[0]), 'zip')
-         os.chdir(old_dir)
-         print('Generated ' + os.path.abspath(args.zipfile))
+    (game_dependency_list, game_title) = get_game_dependency_list(args, game_path)
+
+    if game_title is None:
+        raise RuntimeError(
+            f"Game.json '{game_path}' has no title.  Add a title field before exporting.")
+
+    prepare_out_path(args, out_path, tempdir is not None)
+
+    if not args.noquad:
+        copy_console(args, out_path)
+        generate_standalone(args, out_path, out_url, game_title, game_path)
+    else:
+        generate_remote(args, out_path, out_url, game_title, game_path)
+
+    copy_dependencies(args, game_dependency_list, game_path, out_path)
+    make_world_readable(args, out_path)
+
+    if args.zipfile:
+        write_zipfile(args, out_path)
   
       
 
-def get_favicon_path(args, game_path):
+def get_favicon_path(args: argparse.Namespace, game_path: str) -> tuple[str, bool, int]:
     """Returns the path to the favicon to use, whether it's from the game or console, and its size."""
     base_path = os.path.dirname(game_path)
     
@@ -351,7 +367,7 @@ def get_favicon_path(args, game_path):
     # Default to console favicon
     return os.path.join(args.quadpath, 'console/icons/favicon-120x120.png'), False, 120
 
-def copy_favicon(args, out_path, favicon_path, is_game_icon):
+def copy_favicon(args: argparse.Namespace, out_path: str, favicon_path: str, is_game_icon: bool) -> str:
     """Copies the favicon to the output directory and returns the relative path."""
     if is_game_icon:
         # For game icons, copy to the root of the output directory

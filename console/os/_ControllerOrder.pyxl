@@ -149,7 +149,7 @@ def draw(view):
             const width = 4 font.line_height * scale
             const radius = 4
     
-            // TV shape
+            // TV outline
             draw_disk(pos + xy(-width / 2, -height/2 + radius), radius, color)
             draw_disk(pos + xy(+width / 2, -height/2 + radius), radius, color)
             draw_disk(pos + xy(-width / 2, +height/2 - radius), radius, color)

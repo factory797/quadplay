@@ -1,4 +1,3 @@
-/// <reference path="node_api.js" />
 // Index of the built-in names in doc/api.md.html and doc/manual.md.html. Defines the global `ApiIndex`.
 // `buildIndex(root)` returns a Map from name to its entries {name, kind, signature, description}, in manual order. A later
 // source adds only names that no earlier source defines. The sources, in order:

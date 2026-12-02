@@ -1,4 +1,4 @@
-define("ace/theme/quadplay",["require","exports","module","ace/lib/dom"], function(require, exports, module) {
+define("ace/theme/quadplay",["require","exports","module","ace/lib/dom"], function(require, exports) {
 
 exports.isDark = true;
 exports.cssClass = "ace-quadplay";
@@ -127,11 +127,11 @@ color: #798aee\
     border-right: rgba(255, 55, 200, 17%) 1px dotted;\
 }";
 
-var dom = require("../lib/dom");
+const dom = require("../lib/dom");
 dom.importCssString(exports.cssText, exports.cssClass);
 });                (function() {
                     window.require(["ace/theme/quadplay"], function(m) {
-                        if (typeof module == "object" && typeof exports == "object" && module) {
+                        if (typeof module === "object" && typeof exports === "object" && module) {
                             module.exports = m;
                         }
                     });

@@ -1,9 +1,10 @@
 #!/usr/bin/env python
 
-import argparse
-import os
+# Python standard library
+import argparse, os, filecmp
+from typing import Any, Iterable, Optional
+
 import workjson as json
-import filecmp
 
 
 __doc__ = """ A tool for linting quadplay game projects for finaling.  """
@@ -16,32 +17,23 @@ REPORT_MAP = {
     "no_license": ("Assets without a license", "list"),
     "no_such_file": ("Assets whose files do not exist", "list"),
     "no_preview_png": (
-        "No preview.png!\n  Press shift+f8 to record a small gameplay preview "
-        "for the launcher.",
+        "No preview.png!\n  Press shift+f8 to record a small gameplay preview for the launcher.",
         "bool"
     ),
     "no_label_64": (
-        "no label64 image.  Press Shift+F6 while the game is running in the "
-        "IDE.",
+        "no label64 image.  Press Shift+F6 while the game is running in the IDE.",
         "bool"
     ),
     "no_label_128": (
-        "no label128 image.  Press Shift+F6 while the game is running in the "
-        "IDE.",
+        "no label128 image.  Press Shift+F6 while the game is running in the IDE.",
         "bool"
     ),
     "default_label_64": (
-        "Default label64.  For a default image, press Shift+F6 while the game"
-        "is running in the IDE, copy the image to the project directory."
-        "Otherwise look in the manual for instructions on how to make your"
-        "own.",
+        "Default label64.  For a default image, press Shift+F6 while the game is running in the IDE, copy the image to the project directory.  Otherwise look in the manual for instructions on how to make your own.",
         "bool"
     ),
     "default_label_128": (
-        "Default label128.  For a default image, press Shift+F6 while the game"
-        "is running in the IDE, copy the image to the project directory."
-        "Otherwise look in the manual for instructions on how to make your"
-        "own.",
+        "Default label128.  For a default image, press Shift+F6 while the game is running in the IDE, copy the image to the project directory.  Otherwise look in the manual for instructions on how to make your own.",
         "bool"
     ),
 }
@@ -86,45 +78,35 @@ def parse_args():
         '--mode',
         choices=["report", "manifest", "subdirs"],
         default="report",
-        help=(
-            'Which mode of operation.  Report: print a report and quit.'
-            'Manifest: print the manifest of relevant files for this project.'
-        ),
+        help='Which mode of operation.  Report: print a report and quit.  Manifest: print the manifest of relevant files for this project.',
     )
 
     return parser.parse_args()
 
 
-def _fetch_asset_path(blob, asset):
+def _fetch_asset_path(blob: dict[str, Any], asset: str) -> str:
     # fetch the target file out
-    asset_url = blob.get("url")
     blob_dir = os.path.dirname(asset)
-    return os.path.join(blob_dir, asset_url)
+    return os.path.join(blob_dir, blob["url"])
 
 
-def lint_game(game_name=None, license_audit=False, verbose=False):
+def _game_json_path(game_name: Optional[str], verbose: bool) -> str:
     if not game_name:
         game_name = os.path.basename(os.getcwd())
         if verbose:
             print(f"detected game: {game_name}")
 
-    if game_name.endswith(".game.json"):
-        game_json_path = game_name
-    else:
-        game_json_path = f"{game_name}.game.json"
+    game_json_path = game_name if game_name.endswith(".game.json") else f"{game_name}.game.json"
 
     if not os.path.exists(game_json_path):
         raise RuntimeError(
-            f"No such game.json: {game_json_path}.  Linter expects to run in "
-            "the same directory as the game.json for the project to lint."
+            f"No such game.json: {game_json_path}.  Linter expects to run in the same directory as the game.json for the project to lint."
         )
+    return game_json_path
 
-    with open(game_json_path, encoding="utf-8", errors="replace") as fi:
-        game_data = json.loads(fi.read())
 
-    report = {}
-
-    # find files
+# The script, mode, and raw constant files of the game, excluding built-in quad:// scripts
+def _source_files(game_data: dict[str, Any]) -> list[str]:
     files = [f for f in game_data["scripts"] if not f.startswith("quad://")]
     files.extend(("{}.pyxl".format(m) for m in game_data["modes"]))
     files.extend(
@@ -132,10 +114,13 @@ def lint_game(game_name=None, license_audit=False, verbose=False):
         for thing in game_data["constants"].values()
         if isinstance(thing, dict)
         and thing["type"] == "raw"
-        and thing.get("url", None) is not None
+        and thing.get("url") is not None
     )
+    return files
 
-    # cache all the files... who knows
+
+# Add to `report` each key of KEYS_TO_APPEAR_IN_FILES that no file in `files` contains
+def _report_unused(report: dict[str, Any], game_data: dict[str, Any], files: list[str]) -> None:
     all_text = ""
     for f in files:
         if f.startswith("quad://"):
@@ -144,15 +129,18 @@ def lint_game(game_name=None, license_audit=False, verbose=False):
         with open(f, encoding='utf-8', errors='replace') as fi:
             all_text += fi.read()
 
-    # unused things
     for bucket in KEYS_TO_APPEAR_IN_FILES:
-        for _, key in enumerate(game_data[bucket].keys()):
+        for key in game_data[bucket].keys():
             if key not in all_text:
                 report.setdefault(
                     "unused_stuff",
                     {}
                 ).setdefault(bucket, []).append(key)
 
+
+# Add each asset and its data file to `files` and each missing file or license to `report`.
+# Returns the assets of each license.
+def _audit_assets(report: dict[str, Any], game_data: dict[str, Any], files: list[str]) -> dict[str, list[str]]:
     licenses = {}
     for asset in game_data["assets"].values():
         if asset.startswith('quad://'):
@@ -178,6 +166,37 @@ def lint_game(game_name=None, license_audit=False, verbose=False):
             report.setdefault("no_such_file", []).append(asset_path)
         else:
             files.append(asset_path)
+    return licenses
+
+
+# Add to `report` the missing preview and each label that is missing or identical to the launcher default
+def _report_labels(report: dict[str, Any]) -> None:
+    if not os.path.exists('preview.png'):
+        report["no_preview_png"] = True
+
+    for lblres in [64, 128]:
+        lblpath = f'label{lblres}.png'
+        default_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "console", "launcher", lblpath))
+        if not os.path.exists(lblpath):
+            report[f"no_label_{lblres}"] = True
+        elif filecmp.cmp(lblpath, default_path):
+            report[f"default_label_{lblres}"] = True
+
+
+def lint_game(game_name: Optional[str] = None, license_audit: bool = False, verbose: bool = False) -> dict[str, Any]:
+    game_json_path = _game_json_path(game_name, verbose)
+
+    with open(game_json_path, encoding="utf-8", errors="replace") as fi:
+        game_data = json.loads(fi.read())
+
+    # A game.json may omit either key; the engine loader substitutes empty for an absent one.
+    game_data.setdefault("scripts", [])
+    game_data.setdefault("constants", {})
+
+    report = {}
+    files = _source_files(game_data)
+    _report_unused(report, game_data, files)
+    licenses = _audit_assets(report, game_data, files)
 
     files.append(game_json_path)
     report["files"] = files
@@ -185,35 +204,11 @@ def lint_game(game_name=None, license_audit=False, verbose=False):
     if license_audit:
         report['license_audit'] = licenses
 
-    if not os.path.exists('preview.png'):
-        report["no_preview_png"] = True
-
-    if not os.path.exists('label64.png'):
-        report["no_label_64"] = True
-
-    for lblres in [64, 128]:
-        lbl = f"label{lblres}"
-        lblpath = f'{lbl}.png'
-        if not os.path.exists(lblpath):
-            report[f"no_label_{lblres}"] = True
-        elif filecmp.cmp(
-            lblpath,
-            os.path.abspath(
-                os.path.join(
-                    os.path.dirname(__file__),
-                    "..",
-                    "console",
-                    "launcher",
-                    lblpath,
-                )
-            )
-        ):
-            report[f"default_label_{lblres}"] = True
-
+    _report_labels(report)
     return report
 
 
-def print_report(report, fields, license_audit):
+def print_report(report: dict[str, Any], fields: Iterable[str], license_audit: bool) -> None:
     if license_audit:
         for license in report['license_audit']:
             print("License: '{}'".format(license))

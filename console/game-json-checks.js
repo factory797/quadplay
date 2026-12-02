@@ -1,5 +1,3 @@
-/// <reference path="pyxlscript-compiler.js" />
-/// <reference path="quadplay-load.js" />
 // The rules of a game.json, shared by the IDE loader in console/quadplay-load.js and by the Pyxlscript language server in
 // tools/lsp/game_files.js, so that a game the server calls clean loads in the IDE. Each caller passes `fail`, which raises an
 // error the way its host reports one. Defines the global `GameJSONChecks`.

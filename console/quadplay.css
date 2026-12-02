@@ -866,7 +866,7 @@ div.disabled span.label, div.disabled:active span.label {
 
 /*****************************************************/
 
-/* Holds the editors */
+/* Contains the editors */
 #editorPane {
     overflow:         hidden;
     position:         absolute;
@@ -1194,7 +1194,7 @@ code, .code {
     }
 
     /* Hide the project view */
-    .TestUI #project {
+    .TestUI #projectPane {
         display: none;
     }
 

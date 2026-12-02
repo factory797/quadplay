@@ -24,6 +24,6 @@
         "mouse_red_sm":     {"x": 7,    "y": 6},
         "mouse_red_md":     {"x": 8,    "y": 6},
         "mouse_red_lg":     {"x": 9,    "y": 6},
-        "mouse_gry_lg":     {"x": 10,   "y": 6},
+        "mouse_gry_lg":     {"x": 10,   "y": 6}
     }
 }

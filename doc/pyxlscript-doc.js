@@ -98,7 +98,7 @@ function pyxlScriptToMarkdeepDoc(scriptName, pyxlCode, url, documentationProgram
     });
     
     // Helper function for sorting that ignores the `const` prefix. `let` variables
-    // don't carry a prefix.
+    // have no prefix.
     function sortVarNames(a, b) {
         // Remove 'const' prefix if present for comparison
         const aName = a.replace(/^const /, '');

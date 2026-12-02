@@ -68,9 +68,9 @@ for p < 4:
 
 color = DEFAULT_COLOR
 if menuItem == 4: color = ACTIVE_COLOR
-draw_text(font, "Quit", xy(½ SCREEN_SIZE.x + 3, ½ SCREEN_SIZE.y + 4 * 16), color, SHADOW_COLOR, ∅, "center", "middle")
+draw_text(font, "Quit", xy(½ SCREEN_SIZE.x + 3, ½ SCREEN_SIZE.y + 4 * 16), color, SHADOW_COLOR, ∅, "center", "center")
 
-draw_text(font, "✜", xy(½ SCREEN_SIZE.x - 29, ½ SCREEN_SIZE.y + 16 menuItem), ACTIVE_COLOR, SHADOW_COLOR, ∅, "center", "middle")
+draw_text(font, "✜", xy(½ SCREEN_SIZE.x - 29, ½ SCREEN_SIZE.y + 16 menuItem), ACTIVE_COLOR, SHADOW_COLOR, ∅, "center", "center")
 
 draw_text({font: tinyFont,
           text: "(C) 2019 Morgan McGuire | @CasualEffects | https://casual-effects.com",

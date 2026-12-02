@@ -2,10 +2,8 @@
 
 """ Add assets to a quadplay game from the commandline. """
 
-import argparse
-import workjson
-import os
-import sys
+# Python standard library
+import argparse, os
 
 import quad_utils
 
@@ -45,8 +43,7 @@ def parse_args():
         '--game',
         default=quad_utils.detect_default_game(),
         type=str,
-        help='Name of the game to add the sprite to.  It not provided, will'
-        ' not add to game json.'
+        help='Name of the game to add the sprite to.  It not provided, will not add to game json.'
     )
     # parser.add_argument(
     #     "-a",
@@ -67,8 +64,7 @@ def parse_args():
     #     action="store_true",
     #     default=False,
     #     help=(
-    #         'Indicates this is a new sprite to add, rather than an existing '
-    #         'sprite to update.'
+    #         'Add a new sprite.'
     #     )
     # )
     # grp.add_argument(

@@ -112,7 +112,7 @@ def randomEmptyPosition():
    return pos
 
       
-/* Returns undefined if nothing is present, or
+/* Returns undefined if the position is empty, or
    {
     powerup: powerup,
     snake: snake,
@@ -149,7 +149,7 @@ def samplePosition(pos, radius, allowGhosts, ignorePowerups, safeSnakeHead):
          if |powerup.pos.x - pos.x| ≤ radius and |powerup.pos.y - pos.y| ≤ radius:
             return {powerup: powerup}
 
-   // Nothing was hit
+   // The position is empty
    return ∅
 
 

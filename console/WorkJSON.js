@@ -60,13 +60,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */
 
-// Polyfill for IE
-if (! String.prototype.replaceAll) {
-    String.prototype.replaceAll = function(pattern, str) {
-	return this.replace(typeof pattern === 'object' ? pattern : new RegExp(pattern, 'g'), str);
-    };
-}
-
 const WorkJSON = (function () {
 
 // Use the Multilinguial plane Unicode private use area,
@@ -103,6 +96,7 @@ return {
         
         // Protect all strings
         src = src.replace(/"((?:[^"\\]|\\.)*)"/g, function (match, str) {
+            void match;
             const i = protectionMap.length;
             protectionMap.push(str);
             return '"' + String.fromCharCode(i + protectionBlockStart) + '"';
@@ -171,6 +165,7 @@ return {
 
         // Convert multiline backquote strings to singleline
         text = text.replace(/`((?:\s|\S)*?[^\\])`/g, function (match, inside) {
+            void match;
             return '"' + inside.replace(/\n/g, '\\n').replace(/\\`/g, '`').replace(/"/g, '\\"') + '"';
         });
 

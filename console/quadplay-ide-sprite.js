@@ -3,6 +3,11 @@
 let spriteEditorAsset = null;
 let spriteEditorAssetName = null;
 
+function setSpriteEditorAsset(object, assetName) {
+    spriteEditorAsset = object;
+    spriteEditorAssetName = assetName;
+}
+
 function onSpriteEditorViewChange() {
     const spriteEditorCanvas = document.getElementById('spriteEditorCanvas');
     const context = spriteEditorCanvas.getContext("2d");
@@ -117,6 +122,13 @@ function spriteEditorCanvasShowImage(url) {
 }
 
 
+/* The 4-bit RGBA hex digits of the pixel at (x, y) in the texture map of spriteEditorAsset */
+function spriteEditorTexelHex(x, y) {
+    const pixelValue = spriteEditorAsset.$uint16Data[x + y * spriteEditorAsset.size.x];
+    return [0, 4, 8, 12].map(function (shift) { return ((pixelValue >> shift) & 0xf).toString(16); }).join('');
+}
+
+
 function onSpriteEditorCanvasMouseMove(e) {
     if (spriteEditorAsset.size === undefined) {
         console.warn('spriteEditorAsset.size is undefined');
@@ -141,58 +153,46 @@ function onSpriteEditorCanvasMouseMove(e) {
     const scaledCornerY = spriteEditorAsset.$sourceRegion.corner.y * scale;
 
     // Integer spritesheet index (before transpose)
-    let X = Math.floor((mouseX - scaledCornerX) / scaledSpriteStrideWidth);
-    let Y = Math.floor((mouseY - scaledCornerY) / scaledSpriteStrideHeight);
+    const X = Math.floor((mouseX - scaledCornerX) / scaledSpriteStrideWidth);
+    const Y = Math.floor((mouseY - scaledCornerY) / scaledSpriteStrideHeight);
 
     let spritePixelX = Math.floor(mouseX / scale - spriteEditorAsset.$sourceRegion.corner.x) % spriteEditorAsset.sprite_size.x;
     let spritePixelY = Math.floor(mouseY / scale - spriteEditorAsset.$sourceRegion.corner.y) % spriteEditorAsset.sprite_size.y;
 
-    spriteEditorHighlight.style.left   = Math.floor(X * scaledSpriteStrideWidth + scaledCornerX) + 'px';
-    spriteEditorHighlight.style.top    = Math.floor(Y * scaledSpriteStrideHeight + scaledCornerY) + 'px';
-    spriteEditorHighlight.style.width  = Math.floor(scaledSpriteWidth) + 'px';
-    spriteEditorHighlight.style.height = Math.floor(scaledSpriteHeight) + 'px';
+    Object.assign(spriteEditorHighlight.style, {
+        left:   Math.floor(X * scaledSpriteStrideWidth + scaledCornerX) + 'px',
+        top:    Math.floor(Y * scaledSpriteStrideHeight + scaledCornerY) + 'px',
+        width:  Math.floor(scaledSpriteWidth) + 'px',
+        height: Math.floor(scaledSpriteHeight) + 'px'});
 
-    let U = X, V = Y;
-    if (spriteEditorAsset.$json.transpose) {
-        U = Y; V = X;
-        const temp = spritePixelX; spritePixelX = spritePixelY; spritePixelY = temp;
-    }
+    const transpose = spriteEditorAsset.$json.transpose;
+    const [U, V] = transpose ? [Y, X] : [X, Y];
+    if (transpose) { [spritePixelX, spritePixelY] = [spritePixelY, spritePixelX]; }
 
     const sprite = spriteEditorAsset[U] && spriteEditorAsset[U][V];
 
     if (sprite) {
-        const pivot = sprite.pivot || {x: 0, y: 0};
-        spriteEditorPivot.style.visibility = 'visible';
-        spriteEditorPivot.style.left = Math.floor(scale * (sprite.pivot.x + sprite.size.x / 2) - spriteEditorPivot.offsetWidth / 2) + 'px';
-        spriteEditorPivot.style.top  = Math.floor(scale * (sprite.pivot.y + sprite.size.y / 2) - spriteEditorPivot.offsetHeight / 2) + 'px';
+        Object.assign(spriteEditorPivot.style, {
+            visibility: 'visible',
+            left: Math.floor(scale * (sprite.pivot.x + sprite.size.x / 2) - spriteEditorPivot.offsetWidth / 2) + 'px',
+            top:  Math.floor(scale * (sprite.pivot.y + sprite.size.y / 2) - spriteEditorPivot.offsetHeight / 2) + 'px'});
 
         document.getElementById('spriteEditorInfoName').innerHTML = `${spriteEditorAssetName}[${U}][${V}]`;
 
-        if (sprite.$animationName) {
-            document.getElementById('spriteEditorInfoAnimationName').innerHTML = `${spriteEditorAssetName}.${sprite.$animationName}`
-            if (sprite.$animationIndex !== undefined) {
-                const animation = spriteEditorAsset[sprite.$animationName];
-                document.getElementById('spriteEditorInfoAnimationName').innerHTML += `[${sprite.$animationIndex}], extrapolate: "${animation.extrapolate || 'clamp'}"`;
-            }
-        } else {
-            document.getElementById('spriteEditorInfoAnimationName').innerHTML = '';
-        }
+        const animationName = sprite.$animationName;
+        document.getElementById('spriteEditorInfoAnimationName').innerHTML =
+            ! animationName ? '' :
+            (sprite.$animationIndex === undefined) ? `${spriteEditorAssetName}.${animationName}` :
+            `${spriteEditorAssetName}.${animationName}[${sprite.$animationIndex}], extrapolate: "${spriteEditorAsset[animationName].extrapolate || 'clamp'}"`;
 
         document.getElementById('spriteEditorInfoFrames').innerHTML = `frames: ${sprite.frames}`;
 
         // Position in the texture map after borders and regions are removed
         // and transpose is applied.
-        const texturePixelX = spritePixelX + spriteEditorAsset.sprite_size.x * U;
-        const texturePixelY = spritePixelY + spriteEditorAsset.sprite_size.y * V;
-        
-        const pixelValue = spriteEditorAsset.$uint16Data[texturePixelX + texturePixelY * spriteEditorAsset.size.x];
-        const r = (pixelValue >>  0) & 0xf;
-        const g = (pixelValue >>  4) & 0xf;
-        const b = (pixelValue >>  8) & 0xf;
-        const a = (pixelValue >> 12) & 0xf;
+        const texelHex = spriteEditorTexelHex(spritePixelX + spriteEditorAsset.sprite_size.x * U, spritePixelY + spriteEditorAsset.sprite_size.y * V);
 
         document.getElementById('spriteEditorInfoXY').innerHTML = `(${spritePixelX}, ${spritePixelY})`;
-        document.getElementById('spriteEditorInfoRGBA').innerHTML = `<code>#${r.toString(16)}${g.toString(16)}${b.toString(16)}${a.toString(16)}</code>`;
+        document.getElementById('spriteEditorInfoRGBA').innerHTML = `<code>#${texelHex}</code>`;
 
         spriteEditorHighlight.style.visibility = 'inherit';
         spriteEditor.style.cursor = 'crosshair';
@@ -202,7 +202,7 @@ function onSpriteEditorCanvasMouseMove(e) {
         spriteEditorPivot.style.visibility = 'hidden';
         spriteEditor.style.cursor = 'auto';
 
-        for (let child of document.getElementById('spriteEditorInfo').children) {
+        for (const child of document.getElementById('spriteEditorInfo').children) {
             child.innerHTML = '';
         }
 

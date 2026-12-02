@@ -1,7 +1,13 @@
 # Updates quadplay fonts from the original format
 # to the 2021-10-14 format
 
-import png, math, operator, workjson, sys
+# Python standard library
+import math, operator, sys
+from collections.abc import Callable
+
+# quadplay
+import workjson
+from vendor import png
 
     
 class Image:
@@ -17,40 +23,34 @@ class Image:
     layout = ''
     
     # row major, 1 channel per pixel
-    data = []
+    data: list[int] = []
     
-    def __init__(self, width=0, height=0, filename=None):
+    def __init__(self, width: int = 0, height: int = 0, filename: str | None = None):
         if width == 0:
             tmp = png.Reader(filename=filename).asRGBA8()
             self.width = tmp[0]
             self.height = tmp[1]
-            self.data = [row[::4] for row in tmp[2]]
-            self.data = [j for i in self.data for j in i]
+            self.data = [value for row in tmp[2] for value in row[::4]]
         else:
             self.width = width
             self.height = height
             self.data = [0] * (width * height)
             
 
-    def save(self, filename):
+    def save(self, filename: str):
         # pypng requires a 2D array
-        array = [None] * self.height
-        for y in range(0, self.height):
-            i = y * self.width
-            array[y] = self.data[i:(i + self.width)]
+        array = [self.data[(y * self.width):((y + 1) * self.width)] for y in range(0, self.height)]
 
         # pypng can only save once from an image (!), so creating a
         # new one on each call is actually the best we could do
         png.from_array(array, 'L').save(filename)
 
 
-    def copy_tiles(self, dst_x, dst_y, src, src_x, src_y, width = 1, height = 1, operator = None):
+    def copy_tiles(self, dst_x: int, dst_y: int, src: 'Image', src_x: int, src_y: int, width: int = 1, height: int = 1, operator: Callable[[int, int], int] | None = None):
         self.copy(dst_x * self.tile_width, dst_y * self.tile_height, src, src_x * src.tile_width, src_y * src.tile_height, src.tile_width * width, src.tile_height * height, operator)
 
         
-    def copy(self, dst_x, dst_y, src, src_x, src_y, width = None, height = None, operator = None):
-        if width == None: width = self.tile_width
-        if height == None: height = self.tile_height
+    def copy(self, dst_x: int, dst_y: int, src: 'Image', src_x: int, src_y: int, width: int, height: int, operator: Callable[[int, int], int] | None):
         
         for y in range(0, height):
             s = (src_y + y) * src.width + src_x
@@ -98,20 +98,55 @@ abcdefghijklmnopqrstuvwxyz←→<>`'
 
             
 # Return the char at (x, y)
-def layout_char(x, y, layout):
+def layout_char(x: int, y: int, layout: str) -> str:
     cols = layout.index('\n')
     i = x + (cols + 1) * y
     return layout[i]
 
 
 # Returns (tile_x, tile_y). If not found throws ValueError
-def find_tile(layout, char):
+def find_tile(layout: str, char: str) -> tuple[int, int]:
     cols = layout.index('\n')
     i = layout.index(char)
     return (i % (cols + 1), math.floor(i / (cols + 1)))
 
 
-def font_update(filename_base):
+# Number of rows at the bottom of NEW_LAYOUT that are copied whole from the old font
+NEW_FONT_SPECIAL_ROWS = 2
+
+# (character, source character) of the accents, which are generated poorly but as a rough start
+GENERATED_ACCENTS = (('ˆ', '^'), ('‘', '`'), ('˚', '°'), ('˜', '~'))
+
+# (character, filled character, source character) of the inverted characters: the filled
+# character xor the source character
+GENERATED_INVERTED = (('Ⓠ', '■', 'Q'), ('Ⓩ', '■', 'Z'), ('⓷', '◉', 'è'), ('⒜', '◉', 'à'),
+                      ('ⓤ', '◉', 'ù'), ('⓵', '◉', '!'), ('ⓜ', '◉', 'm'))
+
+
+# Set the layout, grid size, and tile size of `image` from `layout`. A tile size of None
+# divides the image evenly into the grid.
+def set_layout(image: Image, layout: str, tile_width: int | None = None, tile_height: int | None = None) -> Image:
+    image.layout = layout
+    image.cols = layout.index('\n')
+    image.rows = layout.count('\n') + 1
+    image.tile_width = tile_width if tile_width is not None else math.floor(image.width / image.cols)
+    image.tile_height = tile_height if tile_height is not None else math.floor(image.height / image.rows)
+    return image
+
+
+# Copy the tile of `src_char` to the tile of `dst_char` within `image`, combined by `operator`
+def copy_char(image: Image, dst_char: str, src_char: str, operator: Callable[[int, int], int] | None = None):
+    image.copy_tiles(*find_tile(image.layout, dst_char), image, *find_tile(image.layout, src_char), 1, 1, operator)
+
+
+# Fill the tile of `char` with the union of the tiles `first` through `last - 1` to its right
+def fill_char(image: Image, char: str, first: int, last: int):
+    (tile_x, tile_y) = find_tile(image.layout, char)
+    for i in range(first, last):
+        image.copy_tiles(tile_x, tile_y, image, tile_x + i, tile_y, 1, 1, operator.or_)
+
+
+def font_update(filename_base: str):
     meta = workjson.load(filename_base + '.font.json')
     if 'format' in meta:
         print('Cannot update ' + filename_base + '.font.json because is already in the new format')
@@ -122,95 +157,42 @@ def font_update(filename_base):
     # update the format
     meta['format'] = '20211015'
 
-    src = Image(filename=filename_base + '.png')
-    src.layout = OLD_LAYOUT
-    src.cols = src.layout.index('\n')
-    src.rows = src.layout.count('\n') + 1
-    src.tile_width = math.floor(src.width / src.cols)
-    src.tile_height = math.floor(src.height / src.rows)
-
-
-    NEW_FONT_COLS = NEW_LAYOUT.index('\n')
-    NEW_FONT_ROWS = NEW_LAYOUT.count('\n') + 1
-    NEW_FONT_SPECIAL_ROWS = 2
-    dst = Image(NEW_FONT_COLS * src.tile_width,
-                NEW_FONT_ROWS * src.tile_height)
-    dst.layout = NEW_LAYOUT
-    dst.cols = NEW_FONT_COLS
-    dst.rows = NEW_FONT_ROWS
-    dst.tile_width = src.tile_width
-    dst.tile_height = src.tile_height
+    src = set_layout(Image(filename=filename_base + '.png'), OLD_LAYOUT)
+    dst_cols = NEW_LAYOUT.index('\n')
+    dst_rows = NEW_LAYOUT.count('\n') + 1
+    dst = set_layout(Image(dst_cols * src.tile_width, dst_rows * src.tile_height), NEW_LAYOUT, src.tile_width, src.tile_height)
 
     for dst_tile_y in range(0, dst.rows - NEW_FONT_SPECIAL_ROWS):
         for dst_tile_x in range(0, dst.cols):
             char = layout_char(dst_tile_x, dst_tile_y, dst.layout)
-            if char != ' ':
-                try:
-                    (src_tile_x, src_tile_y) = find_tile(src.layout, char)
-                    dst.copy_tiles(dst_tile_x, dst_tile_y, src, src_tile_x, src_tile_y)
-                except ValueError:
-                    pass
+            if char != ' ' and char in src.layout:
+                dst.copy_tiles(dst_tile_x, dst_tile_y, src, *find_tile(src.layout, char))
 
-    # Copy the last two rows.
-    dst.copy_tiles(0, dst.rows - 2, src, 0, src.rows - 2, src.cols, 2)
+    # Copy the last rows whole
+    dst.copy_tiles(0, dst.rows - NEW_FONT_SPECIAL_ROWS, src, 0, src.rows - NEW_FONT_SPECIAL_ROWS, src.cols, NEW_FONT_SPECIAL_ROWS)
 
     # Generate new required characters. The others can be produced on load
+    fill_char(dst, '◉', 1, 32)
+    fill_char(dst, '■', 3, 14)
 
-    # Create the filled circle
-    (dst_tile_x, dst_tile_y) = find_tile(dst.layout, '◉')
-    for i in range(1, 32):
-        dst.copy_tiles(dst_tile_x, dst_tile_y, dst, dst_tile_x + i, dst_tile_y, 1, 1, operator.or_)
+    for (char, source) in GENERATED_ACCENTS:
+        copy_char(dst, char, source)
 
-    # Create the filled square
-    (dst_tile_x, dst_tile_y) = find_tile(dst.layout, '■')
-    for i in range(3, 14):
-        dst.copy_tiles(dst_tile_x, dst_tile_y, dst, dst_tile_x + i, dst_tile_y, 1, 1, operator.or_)
-
-    # Generate the accents poorly but as a rough start
-    dst.copy_tiles(*find_tile(dst.layout, 'ˆ'), dst, *find_tile(dst.layout, '^'))
-    dst.copy_tiles(*find_tile(dst.layout, '‘'), dst, *find_tile(dst.layout, '`'))
-    dst.copy_tiles(*find_tile(dst.layout, '˚'), dst, *find_tile(dst.layout, '°'))
-    dst.copy_tiles(*find_tile(dst.layout, '˜'), dst, *find_tile(dst.layout, '~'))
-
-    # Ⓠ
-    dst.copy_tiles(*find_tile(dst.layout, 'Ⓠ'), dst, *find_tile(dst.layout, '■'))
-    dst.copy_tiles(*find_tile(dst.layout, 'Ⓠ'), dst, *find_tile(dst.layout, 'Q'), 1, 1, operator.xor)
-
-    # Ⓩ
-    dst.copy_tiles(*find_tile(dst.layout, 'Ⓩ'), dst, *find_tile(dst.layout, '■'))
-    dst.copy_tiles(*find_tile(dst.layout, 'Ⓩ'), dst, *find_tile(dst.layout, 'Z'), 1, 1, operator.xor)
-
-    # ⓷
-    dst.copy_tiles(*find_tile(dst.layout, '⓷'), dst, *find_tile(dst.layout, '◉'))
-    dst.copy_tiles(*find_tile(dst.layout, '⓷'), dst, *find_tile(dst.layout, 'è'), 1, 1, operator.xor)
-
-    # ⒜
-    dst.copy_tiles(*find_tile(dst.layout, '⒜'), dst, *find_tile(dst.layout, '◉'))
-    dst.copy_tiles(*find_tile(dst.layout, '⒜'), dst, *find_tile(dst.layout, 'à'), 1, 1, operator.xor)
-
-    # ⓤ
-    dst.copy_tiles(*find_tile(dst.layout, 'ⓤ'), dst, *find_tile(dst.layout, '◉'))
-    dst.copy_tiles(*find_tile(dst.layout, 'ⓤ'), dst, *find_tile(dst.layout, 'ù'), 1, 1, operator.xor)
-
-    # ⓵
-    dst.copy_tiles(*find_tile(dst.layout, '⓵'), dst, *find_tile(dst.layout, '◉'))
-    dst.copy_tiles(*find_tile(dst.layout, '⓵'), dst, *find_tile(dst.layout, '!'), 1, 1, operator.xor)
-
-    # ⓜ
-    dst.copy_tiles(*find_tile(dst.layout, 'ⓜ'), dst, *find_tile(dst.layout, '◉'))
-    dst.copy_tiles(*find_tile(dst.layout, 'ⓜ'), dst, *find_tile(dst.layout, 'm'), 1, 1, operator.xor)
-
+    for (char, filled, source) in GENERATED_INVERTED:
+        copy_char(dst, char, filled)
+        copy_char(dst, char, source, operator.xor)
 
     dst.save(filename_base + '.png')
     workjson.dump(filename_base + '.font.json', meta, indent=4)
 
 
-if len(sys.argv) == 1 or sys.argv[1] == '--help':
-    print('python3 font-update.py <filename.png> ...')
-    sys.exit(0)
-else:
-    for filename in sys.argv[1:]:
-        if filename.endswith('.png'):
-            font_update(filename[:-4])
-        else:
-            print('Bad font png filename: ', filename)
+if __name__ == '__main__':
+    if len(sys.argv) == 1 or sys.argv[1] == '--help':
+        print('python3 font-update.py <filename.png> ...')
+        sys.exit(0)
+    else:
+        for filename in sys.argv[1:]:
+            if filename.endswith('.png'):
+                font_update(filename[:-4])
+            else:
+                print('Bad font png filename: ', filename)

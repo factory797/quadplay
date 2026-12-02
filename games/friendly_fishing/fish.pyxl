@@ -137,7 +137,8 @@ def fish_update(fish):
 /* Called by the player when a fish is on the line.
 
    Moves the fish. If it moved beyond the line length,
-   and the line is held, increase the tension. 
+   and the player holds the line with the A button or a tap,
+   increase the tension. 
    
    If the tension is at least normal, snaps
    the fish position to an arc around the player.
@@ -184,9 +185,10 @@ def fish_fight(fish, player):
 
     fish_simulate(fish)
     
-    // Adjust tension based on distance and whether the 
-    // line is held. The distance can change because the fish
-    // moves or because the player shortens the line.
+    // Adjust tension based on distance and whether the player
+    // holds the line with the A button or a tap. The distance can
+    // change because the fish moves or because the player shortens
+    // the line.
     const old_len = ‖player.line_pos - player.tip_pos‖
     const new_len = ‖fish.pos - player.tip_pos‖
     let Δtension = clamp(3% (new_len - old_len), -1%, 8%)

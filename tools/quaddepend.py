@@ -7,38 +7,42 @@
 # Can also be run as a command line script that prints
 # the dependences to stdout and "WARNING: " entries to stderr.
 
-import workjson, argparse, sys, urllib, os
+# Python standard library
+import argparse, os, sys, urllib.request
+from typing import Any, NoReturn, Optional
+
+import workjson
 
 if (sys.version_info[0] < 3) or (sys.version_info[0] == 3 and sys.version_info[1] < 1):
    raise Exception("quaddepend.py requires Python 3.1 or later")
 
 
-def _is_http(path): return path.startswith('http://') or path.startswith('https://')
+def _is_http(path: str) -> bool: return path.startswith('http://') or path.startswith('https://')
 
 
-def _is_quad(path): return path.startswith('quad://')
+def _is_quad(path: str) -> bool: return path.startswith('quad://')
 
 
-def _read_filename(path):
+def _read_filename(path: str) -> str:
    with open(path, 'rt') as f:
       return f.read()
 
    
-def _read_url(path):
+def _read_url(path: str) -> str:
    with urllib.request.urlopen(path) as u:
-      return u.read()
+      return u.read().decode('utf-8')
 
    
-def _error(msg):
+def _error(msg: str) -> NoReturn:
    print('ERROR: ' + msg, file=sys.stderr)
    sys.exit(-1)
 
-def _warning(msg):
+def _warning(msg: str) -> None:
    print('WARNING: ' + msg, file=sys.stderr)
 
 
 # Computes recursive dependencies
-def depend_asset(filename, args, basepath):
+def depend_asset(filename: str, args: argparse.Namespace, basepath: str) -> None:
    asset_data, resolved_filename = _depend(filename, args, basepath, True)
    resolved_dirname = os.path.dirname(resolved_filename)
    
@@ -63,7 +67,7 @@ def depend_asset(filename, args, basepath):
             _warning(filename + ' is missing a "sprite_url_table" or "sprite_url" field')
 
 
-def _depend(filename, args, basepath, return_contents = False):
+def _depend(filename: str, args: argparse.Namespace, basepath: str, return_contents: bool = False) -> tuple[Optional[str], str]:
    was_quad = _is_quad(filename)
    if was_quad:
       if args.noquad: return None, filename
@@ -90,7 +94,7 @@ def _depend(filename, args, basepath, return_contents = False):
    return None, filename
          
    
-def quaddepend(args):
+def quaddepend(args: argparse.Namespace) -> None:
    # All filenames are printed relative to the current directory (like unix `find` does)
    game_filename = args.filename[0]
    game_data = None
@@ -133,7 +137,7 @@ def quaddepend(args):
 
    # Used by export.py
    if args.title_callback:
-      args.title_callback(game_data.get('title', ''))
+      args.title_callback(game_data.get('title'))
 
    if args.docs:
       for f in game_data.get('docs', []):
@@ -149,10 +153,10 @@ def quaddepend(args):
       _depend(f.replace('*', '') + '.pyxl', args, basepath)
 
    # Same traversal as loadJSONGameConstant() in console/quadplay-load.js
-   def depend_constant(c):
+   def depend_constant(c: Any) -> None:
       if not isinstance(c, dict): return
       if 'url' in c:
-         if c.get('type', '') in ['data', 'raw', 'string', 'table', 'array']:
+         if 'type' in c and c['type'] in ['data', 'raw', 'string', 'table', 'array']:
             _depend(c['url'], args, basepath)
       elif c.get('type') == 'object' and isinstance(c.get('value'), dict):
          for v in c['value'].values(): depend_constant(v)

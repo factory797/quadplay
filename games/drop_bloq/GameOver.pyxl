@@ -64,7 +64,7 @@ update_bursts()
 device_visualize()
 device_send_output()
 
-// Wait at least 2 seconds
+// Ignore buttons for the first moments of the screen
 const pressed = device_any_pressed()
 if mode_frames > 60 * 2 and pressed:
     make_burst(pressed, #F0F)

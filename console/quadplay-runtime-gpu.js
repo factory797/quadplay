@@ -59,11 +59,11 @@ function $gpu_message(data) {
     case 'set_texture':
         // Fix the extended properties, which are not copied by
         // the built-in JavaScript copying/buffer transfer.
-        for (let sheet of data.spritesheetArray) {
+        for (const sheet of data.spritesheetArray) {
             sheet.$uint16DataFlippedX.width = sheet.$uint16Data.width = sheet.size.x;
             sheet.$uint16DataFlippedX.height = sheet.$uint16Data.height = sheet.size.y;
         }
-        for (let font of data.fontArray) {
+        for (const font of data.fontArray) {
             font.$data.width = font.$size.x;
             font.$data.height = font.$size.y;
         }
@@ -134,7 +134,7 @@ function $gpu_execute(commandList, backgroundSpritesheetIndex, backgroundColor16
 
 
 function $executeCIR(cmd) {
-    let outline = cmd.outline, color = cmd.color;
+    const outline = cmd.outline, color = cmd.color;
     //    let  x = cmd.x - 0.5, y = cmd.y - 0.5, radius = cmd.radius + 0.5;
     let  x = cmd.x, y = cmd.y, radius = cmd.radius;
 
@@ -233,7 +233,6 @@ function $executeCIR(cmd) {
     let prev_lo = 0, prev_hi = 0;
     for (let j = j_min; j <= j_max; ++j) {
         // Inclusive x bounds
-        const spread = next_spread;
         let lo = next_lo;
         let hi = next_hi;
 
@@ -262,8 +261,8 @@ function $executeCIR(cmd) {
                 $hline(prev_hi + 1, j, hi, outline, clipX1, clipY1, clipX2, clipY2);
                 // Bring in the fill bounds so that they do not overdraw the outline
                 // by swapping values.
-                {const temp = prev_lo; prev_lo = lo, lo = temp;}
-                {const temp = prev_hi; prev_hi = hi, hi = temp;}
+                {const temp = prev_lo; prev_lo = lo; lo = temp;}
+                {const temp = prev_hi; prev_hi = hi; hi = temp;}
             } else if (next_lo > lo + 1) {
                 // On the bottom half of the circle and need a 2+ horizontal pixel outline.
                 $hline(lo, j, next_lo - 1, outline, clipX1, clipY1, clipX2, clipY2);
@@ -453,7 +452,7 @@ function $executeSPR(metaCmd) {
     for (let i = 0; i < data.length; ++i) {
         const cmd = data[i];
 
-        let opacity = cmd.opacity;
+        const opacity = cmd.opacity;
         const override_color = cmd.override_color;
 
         // Compute the net transformation matrix
@@ -508,7 +507,6 @@ function $executeSPR(metaCmd) {
 
         const A = cos/fx, B = -sin/fx, C =  sin/fy, D = cos/fy;
         const E = cos*fx, F =  sin*fx, G = -sin*fy, H = cos*fy;
-        const I = DX - SX*E - SY*G, J = DY - SX*F - SY*H;
 
         ////////////////////////////////////////////////////////////////////////////////
         // Compute the (inclusive) destination bounds by projecting all
@@ -545,7 +543,7 @@ function $executeSPR(metaCmd) {
         // are computed as floor(k * s) * k + o. The simple branch
         // below reads flipped x data, so its x index always takes
         // the ceil rule.
-        const kX = (A >= 0) ? -1 : 1, oX = (A >= 0) ? -1 : 0;
+        const kX = (A >= 0) ? -1 : 1;
         const kY = (D >= 0) ? -1 : 1, oY = (D >= 0) ? -1 : 0;
 
         // Restrict to the clipping region
@@ -577,8 +575,8 @@ function $executeSPR(metaCmd) {
             ($Math.abs(C) < 1e-10) && ($Math.abs($Math.abs(D) - 1) < 1e-10) &&
             (! override_color)) {
 
-            // Simple case; x and y-axis uniform scale, no rotation, and no alpha
-            // test. Use a memcpy.  The x and y-axes may be inverted, and there
+            // Simple case; x and y-axis uniform scale, zero rotation, and alpha
+            // test off. Use a memcpy.  The x and y-axes may be inverted, and there
             // can be xy translation applied. This branch is primarily
             // here to accelerate map rendering.
 
@@ -607,14 +605,14 @@ function $executeSPR(metaCmd) {
 
 
 function $executeTXT(cmd) {
-    const height = cmd.height, width = cmd.width, color = cmd.color,
-          str = cmd.str
+    const color = cmd.color, str = cmd.str;
     let   outline = cmd.outline, shadow = cmd.shadow;
     const clipX1 = cmd.clipX1, clipY1 = cmd.clipY1,
           clipX2 = cmd.clipX2, clipY2 = cmd.clipY2;
     const font = $fontArray[cmd.fontIndex];
 
-    let x = cmd.x, y = cmd.y;
+    const y = cmd.y;
+    let x = cmd.x;
 
     if ((font.spacing.x === 0) && (outline & 0xF000) && (color & 0xF000)) {
         // Script font with outline and color. Draw in two passes so that
@@ -658,7 +656,6 @@ function $executePLY(cmd) {
     const clipX1 = cmd.clipX1, clipY1 = cmd.clipY1,
           clipX2 = cmd.clipX2, clipY2 = cmd.clipY2;
     const points = cmd.points;
-    const numPoints = points.length >> 1;
     const color = cmd.color, outline = cmd.outline;
 
     // Fill

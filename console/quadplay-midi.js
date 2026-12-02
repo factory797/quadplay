@@ -33,6 +33,46 @@ function midiReset() {
     Object.keys(midi.output_port_table).forEach(key => delete midi.output_port_table[key]);
 }
 
+/* For each MIDI status byte of a system message, [type, {field: source}], where each source is
+   'data1', 'data2', or 'combined' (data2 << 7 + data1) */
+const MIDI_SYSTEM_MESSAGE_TABLE = Object.freeze({
+    0xF0: ['SYSEX_START',    {manufacturer: 'data1', data: 'data2'}],
+    0xF1: ['TIME',           {data: 'data1'}],
+    0xF2: ['SONG_POINTER',   {data: 'combined'}],
+    0xF3: ['SONG_SELECT',    {song: 'data1'}],
+    0xF6: ['TUNE',           {}],
+    0xF7: ['SYSEX_END',      {}],
+    0xF8: ['TIMING_CLOCK',   {}],
+    0xF9: ['MEASURE_END',    {}],
+    0xFA: ['START',          {}],
+    0xFB: ['CONTINUE',       {}],
+    0xFC: ['STOP',           {}],
+    0xFE: ['ACTIVE_SENSING', {}],
+    0xFF: ['RESET',          {}]
+});
+
+
+/* For each high nibble of the MIDI status byte of a channel message, [type, {field: source}] */
+const MIDI_CHANNEL_MESSAGE_TABLE = Object.freeze({
+    0x8: ['NOTE_OFF',              {note: 'data1'}],
+    0x9: ['NOTE_ON',               {note: 'data1', velocity: 'data2'}],
+    0xA: ['POLYPHONIC_AFTERTOUCH', {note: 'data1', pressure: 'data2'}],
+    0xB: ['CONTROL_CHANGE',        {controller: 'data1', data: 'data2'}],
+    0xC: ['PROGRAM_CHANGE',        {program: 'data1'}],
+    0xD: ['CHANNEL_AFTERTOUCH',    {pressure: 'data1'}],
+    0xE: ['PITCH_WHEEL',           {data: 'combined'}]
+});
+
+
+/* Set the type and fields of `outmessage` from a [type, {field: source}] table entry */
+function setMIDIMessageFields(outmessage, entry, sourceTable) {
+    outmessage.type = entry[0];
+    for (const field in entry[1]) {
+        outmessage[field] = sourceTable[entry[1][field]];
+    }
+}
+
+
 /*
  See also https://www.songstuff.com/recording/article/midi_message_format/
  */
@@ -46,123 +86,25 @@ function onMIDIMessage(message) {
     // A velocity value might not be included with a noteOff command
     const data2 = (message.data.length > 2) ? message.data[2] : 0;
 
-    const combined_data = (data2 << 7) + data1;
+    const sourceTable = {data1: data1, data2: data2, combined: (data2 << 7) + data1};
     
     const outmessage = {
         port: port,
         raw: [...message.data]
     };
 
-    switch (status) {
-    case 0xF0: // sysex start
-        outmessage.type = "SYSEX_START";
-        outmessage.manufacturer = data1;
-        outmessage.data = data2;
-        break;
-
-    case 0xF1: // time code
-        outmessage.type = "TIME";
-        outmessage.data = data1;
-
-    case 0xF2: // song pointer
-        outmessage.type = "SONG_POINTER";
-        outmessage.data = combined_data;
-        break;
-
-    case 0xF3: // song select
-        outmessage.type = "SONG_SELECT";
-        outmessage.song = data1;
-        break;
-
-    case 0xF6: // tune request
-        outmessage.type = "TUNE";
-        break;
-
-    case 0xF7:
-        outmessage.type = "SYSEX_END";
-        break;
-
-    case 0xF8:
-        outmessage.type = "TIMING_CLOCK";
-        break;
-
-    case 0xF9:
-        outmessage.type = "MEASURE_END";
-        break;
-
-    case 0xFA:
-        outmessage.type = "START";
-        break;
-        
-    case 0xFB:
-        outmessage.type = "CONTINUE";
-        break;
-
-    case 0xFC:
-        outmessage.type = "STOP";
-        break;
-
-    case 0xFE:
-        outmessage.type = "ACTIVE_SENSING";
-        break;
-
-    case 0xFF:
-        outmessage.type = "RESET";
-        break;
-
-    default:
-        {
-            // Allow MIDI to keep quadplay awake
-            updateLastInteractionTime();
-            const type = status >> 4;
-            outmessage.channel = status & 0x0f;
-            
-            switch (type) {
-            case 0x8:
-                outmessage.type = "NOTE_OFF";
-                outmessage.note = data1;
-                break;
-
-            case 0x9:
-                outmessage.type = "NOTE_ON";
-                outmessage.note = data1;
-                outmessage.velocity = data2;
-                break;
-                
-            case 0xA: // aftertouch
-                outmessage.type = "POLYPHONIC_AFTERTOUCH";
-                outmessage.note = data1;
-                outmessage.pressure = data2;
-                break;
-                
-            case 0xB: // control change
-                outmessage.type = "CONTROL_CHANGE";
-                outmessage.controller = data1;
-                outmessage.data = data2;
-                break;
-
-            case 0xC: // program change
-                outmessage.type = "PROGRAM_CHANGE";
-                outmessage.program = data1;
-                break;
-                
-            case 0xD: // channel aftertouch
-                outmessage.type = "CHANNEL_AFTERTOUCH";
-                outmessage.pressure = data1;
-                break;
-                
-            case 0xE: // pitch wheel
-                outmessage.type = "PITCH_WHEEL";
-                outmessage.data = combined_data;
-                break;
-            }
-        } // channel messages
-    } // switch status
+    if (Object.hasOwn(MIDI_SYSTEM_MESSAGE_TABLE, status)) {
+        setMIDIMessageFields(outmessage, MIDI_SYSTEM_MESSAGE_TABLE[status], sourceTable);
+    } else {
+        // Channel message. Allow MIDI to keep quadplay awake
+        updateLastInteractionTime();
+        outmessage.channel = status & 0x0f;
+        const entry = MIDI_CHANNEL_MESSAGE_TABLE[status >> 4];
+        if (entry) { setMIDIMessageFields(outmessage, entry, sourceTable); }
+    }
     
     Object.freeze(outmessage);
     midi.message_queue.push(outmessage);
-
-    // console.log(outmessage);
 
     // If the game is not running, immediately process the queue so
     // that port note state is up to date when the game resumes/starts,

@@ -58,7 +58,7 @@
 
       function generateToggleButtonHTML(labelHTML, style, title, id, onclick) {
          id = id || title.toLowerCase();
-         return `<div class="button" title="${title}" style="${style || ''}" onmousedown="event.stopPropagation()"><label><input id="${id}Button" autocomplete="off" type="checkbox" onclick="${onclick || 'onToggle(this)'}"><span class="label">${labelHTML}</span></label></div>`;
+         return `<div class="button" title="${title}" style="${style || ''}" onmousedown="event.stopPropagation()"><label><input id="${id}Button" autocomplete="off" type="checkbox" onclick="${onclick}"><span class="label">${labelHTML}</span></label></div>`;
       }
 
     // When embedded into a binary app, Safari changes its userAgent string.
@@ -1288,7 +1288,7 @@
             {url: 'vendor/gif.js', lazyLoad: true},
 
             // Editor
-            {url: 'ace/ace.js', ide: true},
+            {url: 'vendor/ace/ace.js', ide: true},
 
             // Mode graph library
             {url: 'vendor/dagre.min.js', lazyLoad: true, ide: true},

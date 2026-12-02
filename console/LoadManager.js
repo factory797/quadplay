@@ -207,152 +207,143 @@ LoadManager.prototype.fetch = function (url, type, postProcess, callback, errorC
     }
 
 
-    function runHttpRequest() {
-        // Create the entry if it does not already exist, or override it if we are forcing a reload
-        if (! operation || forceReload) {
-            operation = {
-                url:            url,
-                // What comes back from the fetch
-                rawData:        undefined,
-                status:         'http fetch',
-                failureMessage: undefined,
-
-                // Maps post-process procedures to values they produced. This includes the default
-                // entry for undefined, which is the rawData directly.
-                dataCache: new Map()
-            };
-            
-            // Store the entry
-            LM.resource.set(url, operation);
-
-            // Safari slows down badly when it must handle too many async requests
-            // at the same time, so we alter the constants for it
-            const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
-            const MAX_REQUESTS = isSafari ? 50 : 100;
-            const REQUEST_DELAY_MILLISECONDS = 20;
-
-            // Add a '?' query if required to force a reload instead of allowing the browser cache
-            // to intervene
-            const loadURL = url + (forceReload && (url.indexOf('?') === -1) ? ('?refresh=' + Date.now()) : '');
-            
-            // Fire off the asynchronous HTTP request. Image data has a special path because it can be
-            // loaded without an explicit HTTP call but instead via the JavaScript image loading routines.
-            if (type === 'image') {
-                const image = new Image();
-                operation.rawData= image;
-                if (LM.crossOrigin) {
-                    // Allow loading from other domains and reading the pixels (CORS).
-                    // Works only if the other site allows it; which github does and
-                    // for which we can use a proxy and an XMLHttpRequest as an
-                    // annoying workaround if necessary.
-                    image.crossOrigin = LM.crossOrigin;
-                }
-                image.onload = runPostProcess;
-                image.onerror = failOperation;
-
-                const sendRequest = function () {
-                    image.src = loadURL;
-                };
-                
-                if (this.pendingFetches > MAX_REQUESTS) {
-                    // Delay the fetch to avoid overloading the browser
-                    setTimeout(sendRequest, REQUEST_DELAY_MILLISECONDS * this.pendingFetches);
-                } else {
-                    sendRequest();
-                }
-                
-            } else {
-                const xhr = new XMLHttpRequest();
-
-                // Force a check for the latest file using a query string
-                xhr.open('GET', loadURL, true);
-
-                if (LM.forceReload) {
-                    // Set headers attempting to force a real refresh;
-                    // Chrome still doesn't always obey these in some
-                    // recent versions, which is why we also set the
-                    // '?' query above.
-                    xhr.setRequestHeader('cache-control', 'no-cache, must-revalidate, post-check=0, pre-check=0');
-                    xhr.setRequestHeader('cache-control', 'max-age=0');
-                    xhr.setRequestHeader('expires', '0');
-                    xhr.setRequestHeader('expires', 'Tue, 01 Jan 1980 1:00:00 GMT');
-                    xhr.setRequestHeader('pragma', 'no-cache');
-                }
-                
-                if ((LM.jsonParser !== 'remote') && (type === 'json')) {
-                    xhr.responseType = 'text';
-                } else {
-                    xhr.responseType = type;
-                }
-                
-                // On load, perform parsing of the HTTP response packet, and then hand off to the success/failure routine
-                xhr.onload = function() {
-                    const status = xhr.status;
-                    // 200 = OK
-                    if (status === 200) { 
-                        if (xhr.response !== undefined) {
-                            // now parse
-                            if ((LM.jsonParser !== 'remote') && (type === 'json')) {
-                                try {
-                                    operation.rawData = LM.parseJSON(xhr.response, url, warningCallback);
-                                    console.assert(operation.rawData);
-                                    runPostProcess();
-                                } catch (error) {
-                                    // Parsing failed
-                                    operation.failureMessage = error.toString();
-                                    operation.failureMessage = operation.failureMessage.replace(/position (\d*)/, function (match, pos) {
-                                        const chr = parseInt(pos);
-                                        const line = (xhr.response.substring(0, chr).match(/\n/g)||[]).length + 1;
-                                        return 'line ' + line;
-                                    });
-                                    failOperation();
-                                }
-                            } else {
-                                operation.rawData = xhr.response;
-                                console.assert(operation.rawData);
-                                runPostProcess();
-                            }
-                        } else {
-                            operation.failureMessage = "File was in the incorrect format";
-                            failOperation();
-                        }
-                    } else {
-                        operation.failureMessage = "Server returned error " + status;
-                        failOperation();
-                    }
-                };
-
-                xhr.onerror = function (error) {
-                    //console.dir(xhr.statusText);
-                    operation.failureMessage = xhr.statusText;
-                    failOperation();
-                };
-
-                const sendRequest = function() {
-                    try {
-                        xhr.send();
-                    } catch (error) {
-                        //console.dir(error);
-                        operation.failureMessage = error.toString();
-                        failOperation();
-                    }
-                };
-
-                if (LM.pendingFetches > MAX_REQUESTS) {
-                    // Delay the fetch to avoid overloading the browser
-                    setTimeout(sendRequest, REQUEST_DELAY_MILLISECONDS * LM.pendingFetches);
-                } else {
-                    sendRequest();
-                }
-
-            } // if XMLHttp
+    // Invoke sendRequest now, or after a delay proportional to LM.pendingFetches when
+    // too many fetches are pending. Safari slows down badly when it must handle too many
+    // async requests at the same time, so it has a lower limit.
+    function sendThrottled(sendRequest) {
+        const MAX_REQUESTS = /^((?!chrome|android).)*safari/i.test(navigator.userAgent) ? 50 : 100;
+        const REQUEST_DELAY_MILLISECONDS = 20;
+        if (LM.pendingFetches > MAX_REQUESTS) {
+            setTimeout(sendRequest, REQUEST_DELAY_MILLISECONDS * LM.pendingFetches);
         } else {
+            sendRequest();
+        }
+    }
+
+
+    // Image data has a special path because it can be loaded without an explicit
+    // HTTP call but instead via the JavaScript image loading routines.
+    function startImageRequest(loadURL) {
+        const image = new Image();
+        operation.rawData = image;
+        if (LM.crossOrigin) {
+            // Allow loading from other domains and reading the pixels (CORS).
+            // Works only if the other site allows it; which github does and
+            // for which we can use a proxy and an XMLHttpRequest as an
+            // annoying workaround if necessary.
+            image.crossOrigin = LM.crossOrigin;
+        }
+        image.onload = runPostProcess;
+        image.onerror = function () {
+            operation.failureMessage = 'Image could not be loaded';
+            failOperation();
+        };
+        sendThrottled(function () { image.src = loadURL; });
+    }
+
+
+    // Parse a JSON response locally. Report the failure position as a line number.
+    function parseJSONResponse(responseText) {
+        try {
+            operation.rawData = LM.parseJSON(responseText, url, warningCallback);
+            console.assert(operation.rawData);
+            runPostProcess();
+        } catch (error) {
+            operation.failureMessage = error.toString().replace(/position (\d*)/, function (match, pos) {
+                void match;
+                const line = (responseText.substring(0, parseInt(pos)).match(/\n/g) || []).length + 1;
+                return 'line ' + line;
+            });
+            failOperation();
+        }
+    }
+
+
+    // Parse the HTTP response and then hand off to the success or failure routine
+    function onXHRLoad(xhr) {
+        if (xhr.status !== 200) {
+            operation.failureMessage = 'Server returned error ' + xhr.status;
+            failOperation();
+        } else if (xhr.response === undefined) {
+            operation.failureMessage = 'File was in the incorrect format';
+            failOperation();
+        } else if ((LM.jsonParser !== 'remote') && (type === 'json')) {
+            parseJSONResponse(xhr.response);
+        } else {
+            operation.rawData = xhr.response;
+            console.assert(operation.rawData);
+            runPostProcess();
+        }
+    }
+
+
+    function startXHRRequest(loadURL) {
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', loadURL, true);
+
+        if (LM.forceReload) {
+            // Set headers attempting to force a real refresh;
+            // Chrome still doesn't always obey these in some
+            // recent versions, which is why runHttpRequest also
+            // sets a '?' query.
+            xhr.setRequestHeader('cache-control', 'no-cache, must-revalidate, post-check=0, pre-check=0');
+            xhr.setRequestHeader('cache-control', 'max-age=0');
+            xhr.setRequestHeader('expires', '0');
+            xhr.setRequestHeader('expires', 'Tue, 01 Jan 1980 1:00:00 GMT');
+            xhr.setRequestHeader('pragma', 'no-cache');
+        }
+
+        xhr.responseType = ((LM.jsonParser !== 'remote') && (type === 'json')) ? 'text' : type;
+        xhr.onload = function () { onXHRLoad(xhr); };
+        xhr.onerror = function () {
+            operation.failureMessage = xhr.statusText;
+            failOperation();
+        };
+
+        sendThrottled(function () {
+            try {
+                xhr.send();
+            } catch (error) {
+                operation.failureMessage = error.toString();
+                failOperation();
+            }
+        });
+    }
+
+
+    function runHttpRequest() {
+        if (operation && ! forceReload) {
             // This will be overwritten immediately
             operation.status = 'http fetch';
             console.assert(operation.rawData);
             runPostProcess();
+            return;
         }
-    } // runHttpRequest()
+
+        // Create the entry, or override it because we are forcing a reload
+        operation = {
+            url:            url,
+            // What comes back from the fetch
+            rawData:        undefined,
+            status:         'http fetch',
+            failureMessage: undefined,
+
+            // Maps post-process procedures to values they produced. This includes the default
+            // entry for undefined, which is the rawData directly.
+            dataCache: new Map()
+        };
+        LM.resource.set(url, operation);
+
+        // Add a '?' query if required to force a reload instead of allowing the browser cache
+        // to intervene
+        const loadURL = url + (forceReload && (url.indexOf('?') === -1) ? ('?refresh=' + Date.now()) : '');
+
+        if (type === 'image') {
+            startImageRequest(loadURL);
+        } else {
+            startXHRRequest(loadURL);
+        }
+    }
 
     // Executes the post-process step. This is always invoked, but may just pass through
     // the data to the callback if postProcess === undefined
@@ -430,6 +421,8 @@ LoadManager.prototype.fetch = function (url, type, postProcess, callback, errorC
 
 /** The URL is used only for reporting warnings (not errors) */
 LoadManager.prototype.parseJSON = function (text, url, warningCallback) {
+    void url;
+    void warningCallback;
     let result;
     if (this.jsonParser === 'permissive') {
         result = WorkJSON.parse(text);

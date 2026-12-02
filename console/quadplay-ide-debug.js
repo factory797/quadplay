@@ -2,7 +2,7 @@
 'use strict';
 
 // Maps expression strings to values
-let debugWatchTable = {changed: false};
+const debugWatchTable = {changed: false};
 
 /* True if no debug_print or debug_watch statement
    has yet been hit this run. Set to true by restartProgram() */
@@ -125,6 +125,7 @@ const onScreenHUDDisplay = {
     time: {frame:0, logic:0, physics:0, graphics:0, gpu: 0, browser:0, refresh:0},
     sharedArrayBuffer: self.crossOriginIsolated};
 
+/* Update the on-screen profiler values from the profiler, and the IDE debugger panel when `showHTML` */
 function updateDebugger(showHTML) {
     const frame = profiler.smoothFrameTime.get();
     const logic = profiler.smoothLogicTime.get();
@@ -168,6 +169,19 @@ function updateDebugger(showHTML) {
 
     if (profiler.debuggingProfiler) { updateTimeDisplay(frame, 'Interval'); }
 
+    updateDebuggerFrameRateDisplay();
+    
+    // console.log(QRuntime.game_frames, debugWatchEnabled.checked, emulatorMode, debugWatchTable.changed);
+    if (useIDE && (QRuntime.game_frames === 0 || debugWatchEnabled.checked) && ((emulatorMode === 'play') || debugWatchTable.changed)) {
+        updateDebugWatchDisplay();
+    }
+
+    updateDebuggerModeDisplay();
+}
+
+
+/* Show the graphics frame rate, colored when it is below 60 Hz, and the draw call count */
+function updateDebuggerFrameRateDisplay() {
     let color = 'unset';
     if (QRuntime.$graphicsPeriod === 2) {
         color = '#fe4';
@@ -186,32 +200,22 @@ function updateDebugger(showHTML) {
     if (window.QRuntime && QRuntime.$previousGraphicsCommandList) {
         debugDrawCallsDisplay.innerHTML = '' + QRuntime.$previousGraphicsCommandList.length;
     }
-    
-    // console.log(QRuntime.game_frames, debugWatchEnabled.checked, emulatorMode, debugWatchTable.changed);
-    if (useIDE && (QRuntime.game_frames === 0 || debugWatchEnabled.checked) && ((emulatorMode === 'play') || debugWatchTable.changed)) {
-        updateDebugWatchDisplay();
-    }
+}
 
+
+/* Show the mode stack, previous mode, and frame counters */
+function updateDebuggerModeDisplay() {
     if (QRuntime.$gameMode) {
-        if (QRuntime.$modeStack.length) {
-            let s = '';
-            for (let i = 0; i < QRuntime.$modeStack.length; ++i) {
-                s += QRuntime.$modeStack[i].$name + ' → ';
-            }
-            debugModeDisplay.innerHTML = s + QRuntime.$gameMode.$name;
-        } else {
-            debugModeDisplay.innerHTML = QRuntime.$gameMode.$name;
+        let s = '';
+        for (const mode of QRuntime.$modeStack) {
+            s += mode.$name + ' → ';
         }
+        debugModeDisplay.innerHTML = s + QRuntime.$gameMode.$name;
     } else {
         debugModeDisplay.innerHTML = '∅';
     }
     
-    if (QRuntime.$prevMode) {
-        debugPreviousModeDisplay.innerHTML = QRuntime.$prevMode.$name;
-    } else {
-        debugPreviousModeDisplay.innerHTML = '∅';
-    }
-    
+    debugPreviousModeDisplay.innerHTML = QRuntime.$prevMode ? QRuntime.$prevMode.$name : '∅';
     debugModeFramesDisplay.innerHTML = '' + QRuntime.mode_frames;
     debugGameFramesDisplay.innerHTML = '' + QRuntime.game_frames;
 }

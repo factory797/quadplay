@@ -20,7 +20,6 @@
 
    Also exports helpers `parseHexColor` and `parseHex`
 */
-/// <reference path="game-json-checks.js" />
 // processGameJSON calls game-json-checks.js, which the Pyxlscript language server calls too, so one set of rules serves both
 
 "use strict";
@@ -73,7 +72,7 @@ GlobalReferenceDefinition.prototype.resolve = function () {
         id = definition.value;
         path += ' → ' + id;
         if (alreadySeen.has(id)) {
-            throw 'Cycle in reference chain: ' + path;
+            throw new Error('Cycle in reference chain: ' + path);
         }
 
         definition = undefined;
@@ -102,7 +101,7 @@ GlobalReferenceDefinition.prototype.resolve = function () {
         ((object_name in gameSource.json.assets) && (property_name in gameSource.assets[property_name]))) {
         return new GlobalReference(object_name, property_name);
     } else {
-        throw 'Unresolved reference: ' + path;
+        throw new Error('Unresolved reference: ' + path);
     }
 };
 
@@ -212,6 +211,33 @@ function isDebugUrl(url) {
 // Used to prevent recursive load while embedded in an iframe
 let firstLoadComplete = false;
 
+/** 
+
+ Maps URLs to their contents for display and editing in the IDE.
+ *Not* for caching purposes during loading. 
+    
+ pngUrl  -> Image
+ pyxlUrl -> text string of file contents
+ jsonUrl -> text string of the .json file, not the parsed JSON object 
+
+
+ When the gameSource.json is changed, fileContents for it is
+ immediately regenerated to keep it from getting out of sync.
+*/
+let fileContents = {};
+
+/* Store the original value, unmodified, in fileContents so that it
+   can be accessed by the IDE for editing. */
+function jsonParser(source, url) {
+    console.assert(source !== undefined);
+    fileContents[url] = source;
+    return WorkJSON.parse(source);
+}
+
+
+/** Resource tracking for reporting limits in the IDE */
+let resourceStats = {};
+
 /* Makes absolute and adds missing game .json name */
 function makeGameURLAbsolute(gameURL) {
     if (! /\.game\.json$/i.test(gameURL)) {
@@ -284,8 +310,7 @@ function loadGame(gameURL, callback, errorCallback) {
     gameSource.localFileTable[gameURL.replace(/^.*\//, '')] = true;
 
     // Wipe the virtual GPU memory
-    spritesheetArray = [];
-    fontArray = [];
+    resetGPUAssetArrays();
     
     resourceStats = {
         spritePixels: 0,
@@ -317,7 +342,7 @@ function loadGame(gameURL, callback, errorCallback) {
                 try {
                     loadConstants(gameSource.debug.json.constants, gameURL, true, gameSource.debug.constants);
                 } catch (e) {
-                    throw debugURL + ': ' + e;
+                    throw new Error(debugURL + ': ' + e.message);
                 }
             },
             function () {
@@ -431,153 +456,9 @@ function loadGame(gameURL, callback, errorCallback) {
         gameSource.jsonURL = gameURL;
 
 
-        // Scripts: the shared rules have made gameJSON.scripts an array
-        gameSource.scripts = [];
-
-            for (let i = 0; i < gameJSON.scripts.length; ++i) {
-                if (typeof gameJSON.scripts[i] !== 'string') {
-                    throw new Error('Script ' + i + ' is not a url.');
-                }
-                
-                const scriptURL = makeURLAbsolute(gameURL, gameJSON.scripts[i]);
-                gameSource.scripts.push(scriptURL);
-
-                maybeRecordURLDependency(scriptURL);
-                
-                loadManager.fetch(scriptURL, 'text', null, function (scriptText) {
-                    scriptText = scriptText.replace(/\r/g, '');
-
-                    // Ignore debug files
-                    if (! isDebugUrl(scriptURL)) {
-                        addCodeToSourceStats(scriptText, scriptURL);
-                    }
-                    
-                    fileContents[scriptURL] = scriptText;
-                }, null, null, computeForceReloadFlag(scriptURL));
-            }
-
-        // Modes:
-        // Modes:
-        {
-            // Error messages cite the line of the game.json source text that jsonParser stored
-            const gameJSONSource = fileContents[gameURL];
-            console.assert(gameJSONSource !== undefined);
-            function gameJSONLineNumber(text) {
-                const index = gameJSONSource.indexOf(text);
-                console.assert(index !== -1);
-                return gameJSONSource.substring(0, index).split('\n').length;
-            }
-
-            // The compiler emits each mode name as a PyxlScript identifier; the shared rules check the names and start_mode
-            const names = GameJSONChecks.modeList(gameURL, gameJSON.modes, gameJSON.start_mode, gameJSONLineNumber, fail);
-
-            gameSource.modes = [];
-            for (let i = 0; i < gameJSON.modes.length; ++i) {
-                const modeURL = makeURLAbsolute(gameURL, gameJSON.modes[i] + '.pyxl');
-                maybeRecordURLDependency(modeURL);
-
-                // Remove the quad://... from internal modes
-                gameSource.modes.push({name: names[i], url: modeURL});                
-            }
-
-            // Load all modes
-            for (let i = 0; i < gameSource.modes.length; ++i) {
-                const mode = gameSource.modes[i];
-                loadManager.fetch(mode.url, 'text', null, function (modeCode) {
-                    modeCode = modeCode.replace(/\r/g, '');
-                    if (! isDebugUrl(mode.url)) {
-                        addCodeToSourceStats(modeCode, mode.url);
-                    }
-                    fileContents[mode.url] = modeCode;
-                }, null, null, true);// Always force reload computeForceReloadFlag(mode.url));
-            }
-        }
-
-        // Assets (processed before constants to allow references to point to them)
-        if (gameJSON.assets) {
-            gameSource.assets = {};
-            
-            // Sort assets alphabetically
-            const keys = Object.keys(gameJSON.assets);
-            keys.sort();
-            for (let i = 0; i < keys.length; ++i) {
-                const a = keys[i];
-                
-                // Capture values for the function below
-                const assetURL = makeURLAbsolute(gameURL, gameJSON.assets[a]);
-                const assetName = a;                
-                maybeRecordURLDependency(assetURL);
-
-                const isIndexingSprite =
-                    assetURL.endsWith('preview.png') ||
-                    assetURL.endsWith('label64.png') ||
-                    assetURL.endsWith('label128.png');
-
-                if (isIndexingSprite) {
-                    
-                    // Special spritesheet assets used for the
-                    // launcher that do not have supporting JSON
-                    // files. Synthesize a JSON file for them dynamically
-
-                    const json = {
-                        url: assetURL,
-                        sprite_size: assetURL.endsWith('preview.png') ? {x: 192, y: 112} : assetURL.endsWith('label128.png') ? {x: 128, y: 128} : {x: 64, y: 64}
-                    };
-                    
-                    gameSource.assets[assetName] = loadSpritesheet(assetName, json, assetURL, null);
-                    
-                } else {
-                
-                    let type = assetURL.match(/\.([^.]+)\.json$/i);
-                    if (type) { type = type[1].toLowerCase(); }
-                    
-                    // Always re-fetch and parse the json, even though
-                    // this asset may be in the cache if it is a built-in
-                    // or duplicate asset.
-                    
-                    loadManager.fetch(assetURL, 'text', jsonParser, function (json) {
-                        // assetURL is the asset json file
-                        //
-                        // json.url is the png, mp3, etc. referenced by the file
-
-                        maybeRecordURLDependency(makeURLAbsolute(assetURL, json.url));
-                        if (json.source_url) {
-                            maybeRecordURLDependency(makeURLAbsolute(assetURL, json.source_url));
-                        }
-
-                        switch (type) {
-                        case 'font':
-                            gameSource.assets[assetName] = loadFont(assetName, json, assetURL);
-                            break;
-                            
-                        case 'sprite':
-                            gameSource.assets[assetName] = loadSpritesheet(assetName, json, assetURL, null);
-                            break;
-                            
-                        case 'sound':
-                            gameSource.assets[assetName] = loadSound(assetName, json, assetURL);
-                            break;
-                            
-                        case 'map':
-                            gameSource.assets[assetName] = loadMap(assetName, json, assetURL);
-                            break;
-                            
-                        case 'data':
-                            gameSource.assets[assetName] = loadData(assetName, json, assetURL);
-                            break;
-                            
-                        default:
-                            console.log('Unrecognized asset type: "' + type + '"');
-                        }
-                        
-                    }, // end of callback
-                    null, // error callback
-                    null, // warning callback
-                    computeForceReloadFlag(assetURL)
-                    );
-                } // if preview.png
-            } // for each asset
-        } // Assets
+        loadGameScripts(gameJSON);
+        loadGameModes(gameJSON);
+        loadGameAssets(gameJSON);
 
         // Constants:
         gameSource.constants = {};
@@ -586,24 +467,178 @@ function loadGame(gameURL, callback, errorCallback) {
         // colors can be upgraded to objects if needed
         loadConstants(gameSource.json.constants, gameURL, false, gameSource.constants);
 
-        // Docs: Load the names, but do not load the documents themselves.
+        loadGameDocs(gameJSON);
+    } // processGameJSON
+
+    // Docs: Load the names, but do not load the documents themselves.
+    function loadGameDocs(gameJSON) {
         gameSource.docs = [];
         if (gameJSON.docs) {
             // Just clone the array
             gameSource.docs = gameJSON.docs.slice(0);
             for (let d = 0; d < gameSource.docs.length; ++d) {
                 const doc = gameSource.docs[d];
-                                        
                 if (typeof doc === 'string') {
-                    gameSource.docs[d] = makeURLAbsolute(gameURL, doc);                   
+                    gameSource.docs[d] = makeURLAbsolute(gameURL, doc);
                 } else {
-                    // Legacy game.json format with metadata on the document. No longer supported
+                    // Deployed games list a doc as an object with `name` and `url`.
+                    // Keep this branch so that those games load.
                     gameSource.docs[d] = makeURLAbsolute(gameURL, doc.url);
                 }
                 maybeRecordURLDependency(gameSource.docs[d]);                 
             }
         } // if docs        
-    } // processGameJSON
+    }
+
+    // Scripts: the shared rules have made gameJSON.scripts an array
+    function loadGameScripts(gameJSON) {
+        gameSource.scripts = [];
+
+        for (let i = 0; i < gameJSON.scripts.length; ++i) {
+            if (typeof gameJSON.scripts[i] !== 'string') {
+                throw new Error('Script ' + i + ' is not a url.');
+            }
+            
+            const scriptURL = makeURLAbsolute(gameURL, gameJSON.scripts[i]);
+            gameSource.scripts.push(scriptURL);
+
+            maybeRecordURLDependency(scriptURL);
+            
+            loadManager.fetch(scriptURL, 'text', null, function (scriptText) {
+                scriptText = scriptText.replace(/\r/g, '');
+
+                // Ignore debug files
+                if (! isDebugUrl(scriptURL)) {
+                    addCodeToSourceStats(scriptText, scriptURL);
+                }
+                
+                fileContents[scriptURL] = scriptText;
+            }, null, null, computeForceReloadFlag(scriptURL));
+        }
+    }
+
+    // Modes:
+    function loadGameModes(gameJSON) {
+        // Error messages cite the line of the game.json source text that jsonParser stored
+        const gameJSONSource = fileContents[gameURL];
+        console.assert(gameJSONSource !== undefined);
+        function gameJSONLineNumber(text) {
+            const index = gameJSONSource.indexOf(text);
+            console.assert(index !== -1);
+            return gameJSONSource.substring(0, index).split('\n').length;
+        }
+
+        // The compiler emits each mode name as a PyxlScript identifier; the shared rules check the names and start_mode
+        const names = GameJSONChecks.modeList(gameURL, gameJSON.modes, gameJSON.start_mode, gameJSONLineNumber, fail);
+
+        gameSource.modes = [];
+        for (let i = 0; i < gameJSON.modes.length; ++i) {
+            const modeURL = makeURLAbsolute(gameURL, gameJSON.modes[i] + '.pyxl');
+            maybeRecordURLDependency(modeURL);
+
+            // Remove the quad://... from internal modes
+            gameSource.modes.push({name: names[i], url: modeURL});                
+        }
+
+        // Load all modes
+        for (let i = 0; i < gameSource.modes.length; ++i) {
+            const mode = gameSource.modes[i];
+            loadManager.fetch(mode.url, 'text', null, function (modeCode) {
+                modeCode = modeCode.replace(/\r/g, '');
+                if (! isDebugUrl(mode.url)) {
+                    addCodeToSourceStats(modeCode, mode.url);
+                }
+                fileContents[mode.url] = modeCode;
+            }, null, null, true);// Always force reload computeForceReloadFlag(mode.url));
+        }
+    }
+
+    // Assets (processed before constants to allow references to point to them)
+    function loadGameAssets(gameJSON) {
+        if (! gameJSON.assets) { return; }
+        gameSource.assets = {};
+        
+        // Sort assets alphabetically
+        const keys = Object.keys(gameJSON.assets);
+        keys.sort();
+        for (let i = 0; i < keys.length; ++i) {
+            const a = keys[i];
+            
+            // Capture values for the function below
+            const assetURL = makeURLAbsolute(gameURL, gameJSON.assets[a]);
+            const assetName = a;                
+            maybeRecordURLDependency(assetURL);
+
+            const isIndexingSprite =
+                assetURL.endsWith('preview.png') ||
+                assetURL.endsWith('label64.png') ||
+                assetURL.endsWith('label128.png');
+
+            if (isIndexingSprite) {
+                
+                // Special spritesheet assets used for the
+                // launcher that do not have supporting JSON
+                // files. Synthesize a JSON file for them dynamically
+
+                const json = {
+                    url: assetURL,
+                    sprite_size: assetURL.endsWith('preview.png') ? {x: 192, y: 112} : assetURL.endsWith('label128.png') ? {x: 128, y: 128} : {x: 64, y: 64}
+                };
+                
+                gameSource.assets[assetName] = loadSpritesheet(assetName, json, assetURL, null);
+                
+            } else {
+            
+                let type = assetURL.match(/\.([^.]+)\.json$/i);
+                if (type) { type = type[1].toLowerCase(); }
+                
+                // Always re-fetch and parse the json, even though
+                // this asset may be in the cache if it is a built-in
+                // or duplicate asset.
+                
+                loadManager.fetch(assetURL, 'text', jsonParser, function (json) {
+                    // assetURL is the asset json file
+                    //
+                    // json.url is the png, mp3, etc. referenced by the file
+
+                    maybeRecordURLDependency(makeURLAbsolute(assetURL, json.url));
+                    if (json.source_url) {
+                        maybeRecordURLDependency(makeURLAbsolute(assetURL, json.source_url));
+                    }
+
+                    switch (type) {
+                    case 'font':
+                        gameSource.assets[assetName] = loadFont(assetName, json, assetURL);
+                        break;
+                        
+                    case 'sprite':
+                        gameSource.assets[assetName] = loadSpritesheet(assetName, json, assetURL, null);
+                        break;
+                        
+                    case 'sound':
+                        gameSource.assets[assetName] = loadSound(assetName, json, assetURL);
+                        break;
+                        
+                    case 'map':
+                        gameSource.assets[assetName] = loadMap(assetName, json, assetURL);
+                        break;
+                        
+                    case 'data':
+                        gameSource.assets[assetName] = loadData(assetName, json, assetURL);
+                        break;
+                        
+                    default:
+                        console.log('Unrecognized asset type: "' + type + '"');
+                    }
+                    
+                }, // end of callback
+                null, // error callback
+                null, // warning callback
+                computeForceReloadFlag(assetURL)
+                );
+            } // if preview.png
+        } // for each asset
+    }
 
     function goLoadGame() {
         loadManager.fetch(gameURL, 'text', jsonParser, processGameJSON, loadFailureCallback, loadWarningCallback, true);
@@ -708,12 +743,12 @@ function computeCredits(gameSource) {
         
         // Code
         const codeCredits = gameSource.json.credits.code;
-        for (let url in codeCredits) {
+        for (const url in codeCredits) {
             addCredit('code', url, codeCredits[url]);
         }
     }
     
-    for (let a in gameSource.assets) {
+    for (const a in gameSource.assets) {
         const asset = gameSource.assets[a];
 
         console.assert(asset, 'Asset ' + a + ' is not in gameSource.assets');
@@ -728,7 +763,7 @@ function computeCredits(gameSource) {
 
         if (type === 'map') {
             // Process the spritesheets
-            for (let k in asset.spritesheet_table) {                
+            for (const k in asset.spritesheet_table) {                
                 const spritesheet = asset.spritesheet_table[k];
 
                 console.assert(spritesheet.$index[0] === spritesheetArray.indexOf(spritesheet));
@@ -775,7 +810,7 @@ function computeCredits(gameSource) {
 
 function loadFont(name, json, jsonURL) {
     if (json.format !== '20211015') {
-        throw 'Font ' + jsonURL + ' in obsolete format. Use tools/font-update.py to upgrade';
+        throw new Error('Font ' + jsonURL + ' in obsolete format. Use tools/font-update.py to upgrade');
     }
     const pngURL = makeURLAbsolute(jsonURL, json.url);
 
@@ -810,6 +845,7 @@ function loadFont(name, json, jsonURL) {
 
     onLoadFileStart(pngURL);
     loadManager.fetch(pngURL, 'image', getBinaryImageData, function (srcMask, image) {
+        void image;
         onLoadFileComplete(pngURL);
         
         const borderSize = 1;
@@ -825,7 +861,7 @@ function loadFont(name, json, jsonURL) {
 
 function computeResourceStats(gameSource) {
     const alreadyCounted = new Map();
-    for (let key in gameSource.assets) {
+    for (const key in gameSource.assets) {
         if (key[0] !== '$') {
             const asset = gameSource.assets[key];
             if (! alreadyCounted.has(asset)) {
@@ -840,7 +876,7 @@ function computeResourceStats(gameSource) {
                     break;
                     
                 case 'map':
-                    for (let spritesheetKey in asset.spritesheet_table) {
+                    for (const spritesheetKey in asset.spritesheet_table) {
                         const spritesheet = asset.spritesheet_table[spritesheetKey];
                         if (! alreadyCounted.has(spritesheet)) {
                             alreadyCounted.set(spritesheet, true);
@@ -877,7 +913,7 @@ function getImageData4BitAndFlip(image, region, options) {
         for (const src in options.palette_swap) {
             let dst = options.palette_swap[src];
             // Parse src and dst
-            if (src[0] !== '#' || dst[0] !== '#' || src.length !== 4 || (dst.length !== 4 && dst.length !== 5)) { throw 'palette_swap source colors must have the form "#RGB" in hexadecimal and destination colors must have the form "#RGB" or "#RGBA"'; }
+            if (src[0] !== '#' || dst[0] !== '#' || src.length !== 4 || (dst.length !== 4 && dst.length !== 5)) { throw new Error('palette_swap source colors must have the form "#RGB" in hexadecimal and destination colors must have the form "#RGB" or "#RGBA"'); }
 
             // Remove leading zeros
             let src_rgb = (src === '#000') ? 0 : parseInt(src.substring(1).replace(/^0*/, ''), 16);
@@ -1014,6 +1050,13 @@ function loadData(name, json, jsonURL) {
         $json: json,
         $jsonURL: jsonURL
     };
+
+    // Name and freeze data.value once its file has loaded
+    function nameAndFreeze() {
+        data.value.$name = name;
+        data.value.$type = 'data';
+        deepFreeze(data.value);
+    }
     
     if (dataType === 'png' || dataType === 'jpg' || dataType === 'gif') {
         // Image
@@ -1043,33 +1086,20 @@ function loadData(name, json, jsonURL) {
         }, loadFailureCallback, loadWarningCallback, forceReload);
     } else if (dataType === 'csv' || dataType === 'csv.zip') {
         // CSV
-        loadCSV(dataURL, json, data, 'value', function () {
-            data.value.$name = name;
-            data.value.$type = 'data';
-            deepFreeze(data.value);
-        });
+        loadCSV(dataURL, json, data, 'value', nameAndFreeze);
     } else if (dataType === 'txt' || dataType === 'txt.zip') {
         // TXT
-        loadTXT(dataURL, json, data, 'value', function () {
-            data.value.$name = name;
-            data.value.$type = 'data';
-            deepFreeze(data.value);
-        });
+        loadTXT(dataURL, json, data, 'value', nameAndFreeze);
     } else if (dataType === 'json') {
         // JSON
         loadManager.fetch(dataURL, 'json', nullToUndefined, function (value) {
             data.value = value;
-            data.value.$name = name;
-            data.value.$type = 'data';
-            deepFreeze(data.value);
+            nameAndFreeze();
         }, undefined, undefined, true);
     } else if (dataType === 'yml') {
         loadManager.fetch(dataURL, 'text', null, function (yaml) {
-            const json = jsyaml.load(yaml);
-            data.value = nullToUndefined(json);
-            data.value.$name = name;
-            data.value.$type = 'data';
-            deepFreeze(data.value);
+            data.value = nullToUndefined(jsyaml.load(yaml));
+            nameAndFreeze();
         }, undefined, undefined, true);
     } else {
         throw new Error(dataType + ' is not a valid data asset type');
@@ -1086,7 +1116,7 @@ function deepFreeze(value) {
                 deepFreeze(value[i]);
             }
         } else if (typeof value === 'object') {
-            for (let k in value) {
+            for (const k in value) {
                 Object.freeze(value[k]);
             }
         }
@@ -1233,6 +1263,7 @@ function loadSpritesheet(name, json, jsonURL, callback) {
     };
 
     function spritesheetLoadCallback(dataPair, ignore_image, url) {
+        void ignore_image;
         onLoadFileComplete(pngURL);
         const data = dataPair[0];
 
@@ -1276,7 +1307,7 @@ function loadSpritesheet(name, json, jsonURL, callback) {
         let rows = Math.floor((data.height + spritesheet.$gutter) / (spritesheet.sprite_size.y + spritesheet.$gutter));
         let cols = Math.floor((data.width  + spritesheet.$gutter) / (spritesheet.sprite_size.x + spritesheet.$gutter));
 
-        if (json.transpose) { let temp = rows; rows = cols; cols = temp; }
+        if (json.transpose) { const temp = rows; rows = cols; cols = temp; }
 
         if (rows === 0 || cols === 0) {
             throw new Error('Spritesheet ' + jsonURL + ' has a sprite_size that is larger than the entire spritesheet.');
@@ -1419,7 +1450,7 @@ function loadSpritesheet(name, json, jsonURL, callback) {
             // Excluded from the default property list
             const builtInProperties = ['', 'id', 'frames', 'x', 'y', 'x_flipped', 'y_flipped', 'rotated_90', 'rotated_180', 'rotated_270', 'scale', 'size', 'pivot', 'spritesheet', 'tile_index', 'start', 'end'];
             
-            for (let anim in json.names) {
+            for (const anim in json.names) {
                 const data = json.names[anim];
                 
                 // Error checking
@@ -1438,7 +1469,7 @@ function loadSpritesheet(name, json, jsonURL, callback) {
                         try {
                             otherProperties[key] = evalJSONGameConstant(data[key], true);
                         } catch (e) {
-                            throw e + " while parsing " + anim + "." + key;
+                            throw new Error(e.message + " while parsing " + anim + "." + key);
                         }
                     }
                 }
@@ -1671,6 +1702,7 @@ function loadSpritesheet(name, json, jsonURL, callback) {
     // found on disk.
     
     function loadPlaceholderCallback(reason, url) {
+        void reason;
         const size = url.endsWith('label64.png') ? {x: 64, y: 64} :
               url.endsWith('label128.png') ? {x: 128, y: 128} :
               {x: 1152, y: 1120}; // preview.png
@@ -1770,11 +1802,66 @@ function loadSound(name, json, jsonURL) {
                     loadManager.markRequestCompleted(mp3URL, 'unknown error', false);
                 });
         } catch (e) {
-            loadManager.markRequestCompleted(mp3URL, e, false);
+            loadManager.markRequestCompleted(mp3URL, e.message, false);
         }
     }, loadFailureCallback, loadWarningCallback, forceReload);
     
     return sound;
+}
+
+
+/** The value of a TMX map file property node, converted by its type */
+function tmxPropertyValue(node) {
+    const value = node.getAttribute('value');
+    switch (node.getAttribute('type')) {
+    case 'color': // #AARRGGBB hex color
+        return parseHexColor(value.substring(3) + value.substring(1, 3));
+        
+    case 'bool':
+        return (value !== 'false');
+        
+    case 'float':
+        return parseFloat(value);
+        
+    case 'int':
+        return parseInt(value);
+
+    case null:
+    case 'file':
+    case 'string':
+    default:
+        // Nothing to do!
+        return value;
+    }
+}
+
+
+/** The sprite of spritesheet for the TMX tile gid, with the flips that
+    gid encodes, or undefined for an empty tile. columns is the tile
+    count per row of the tileset. */
+function tmxSprite(spritesheet, gid, columns) {
+    // See https://doc.mapeditor.org/en/stable/reference/tmx-map-format/#tile-flipping
+    const tileFlipX = (gid & 0x80000000) !== 0;
+    const tileFlipY = (gid & 0x40000000) !== 0;
+    const tileFlipD = (gid & 0x20000000) !== 0;
+    const tmxIndex  = (gid & 0x0fffffff) - 1;
+    
+    if (tmxIndex < 0) { return undefined; }
+
+    const sx = tmxIndex % columns;
+    const sy = Math.floor(tmxIndex / columns);
+    
+    let sprite = spritesheet[sx][sy];
+    
+    if (tileFlipD) { sprite = sprite.rotated_90.y_flipped; }
+    if (tileFlipX) { sprite = sprite.x_flipped; }
+    if (tileFlipY) { sprite = sprite.y_flipped; }
+
+    console.assert(sprite.$spritesheet.$index[0] === spritesheetArray.indexOf(sprite.$spritesheet),
+                   'bad spritesheet index during map loading');
+
+    console.assert(sprite);
+    return sprite;
 }
 
 
@@ -1837,26 +1924,26 @@ function loadMap(name, json, mapJSONUrl) {
     if (json.sprite_url) {
         json.sprite_url_table = {'<default>': json.sprite_url};
     } else if (! json.sprite_url_table) {
-        throw 'No sprite_url_table specified';
+        throw new Error('No sprite_url_table specified');
     }
 
     // Primary spritesheet. (Only one is supported in this version of quadplay.)
     const spritesheetUrl = makeURLAbsolute(mapJSONUrl, json.sprite_url_table[Object.keys(json.sprite_url_table)[0]]);
 
-    const loadSpritesheetJSONCallback = function (spritesheetJson) {
+    function loadSpritesheetJSONCallback(spritesheetJson) {
         onLoadFileComplete(spritesheetUrl);
         loadSpritesheet(name + '.spritesheet', spritesheetJson, spritesheetUrl, loadSpritesheetCallback);
-    };
+    }
 
-    const loadSpritesheetCallback = function (spritesheet) {
+    function loadSpritesheetCallback(spritesheet) {
         // Fetch the actual map data, given that we have the spritesheet
         map.spritesheet = spritesheet;
         loadManager.fetch(tmxURL, 'text', null, loadTMXCallback,
                           loadFailureCallback, loadWarningCallback,
                           computeForceReloadFlag(tmxURL));
-    };
+    }
     
-    const loadTMXCallback = function (xml) {
+    function loadTMXCallback(xml) {
         onLoadFileComplete(tmxURL);
         xml = new DOMParser().parseFromString(xml, 'application/xml');
         
@@ -1868,32 +1955,7 @@ function loadMap(name, json, mapJSONUrl) {
                 const node = properties[i];
                 if (node.tagName === 'property') {
                     const name = node.getAttribute('name');
-                    let value = node.getAttribute('value');
-                    
-                    switch (node.getAttribute('type')) {
-                    case null:
-                    case 'file':
-                    case 'string':
-                        // Nothing to do!
-                        break;
-                        
-                    case 'color': // #AARRGGBB hex color
-                        value = parseHexColor(value.substring(3) + value.substring(1, 3));
-                        break;
-                        
-                    case 'bool':
-                        value = (value !== 'false');
-                        break;
-                        
-                    case 'float':
-                        value = parseFloat(value);
-                        break;
-                        
-                    case 'int':
-                        value = parseInt(value);
-                        break;
-                    }
-                    
+                    const value = tmxPropertyValue(node);
                     if (name[0] !== '_') {
                         map[name] = value;
                     }
@@ -1910,7 +1972,7 @@ function loadMap(name, json, mapJSONUrl) {
         
         if ((Object.keys(json.sprite_url_table)[0] !== '<default>') &&
             (Object.keys(json.sprite_url_table)[0] !== spritesheetName)) {
-            throw 'Spritesheet name "' + spritesheetName + '" in ' + spritesheetUrl + ' does not match the name from the TMX map file';
+            throw new Error('Spritesheet name "' + spritesheetName + '" in ' + spritesheetUrl + ' does not match the name from the TMX map file');
         }
         
         map.spritesheet_table[spritesheetName] = map.spritesheet;
@@ -1918,17 +1980,16 @@ function loadMap(name, json, mapJSONUrl) {
         console.assert(map.spritesheet.$index[0] === spritesheetArray.indexOf(map.spritesheet));
         console.assert(map.spritesheet[0][0].rotated_270.spritesheet.$index[0] === spritesheetArray.indexOf(map.spritesheet[0][0].rotated_270.spritesheet));
         
-        let image = xml.getElementsByTagName('image')[0];
+        const image = xml.getElementsByTagName('image')[0];
         const size = {x: parseInt(image.getAttribute('width')),
                       y: parseInt(image.getAttribute('height'))};
-        const filename = image.getAttribute('source');
         
         if ((map.spritesheet.sprite_size.x !== map.sprite_size.x) || (map.spritesheet.sprite_size.y !== map.sprite_size.y)) {
-            throw `Sprite size (${map.spritesheet.sprite_size.x}, ${map.spritesheet.sprite_size.y}) does not match what the map expected, (${map.sprite_size.x}, ${map.sprite_size.y})`;
+            throw new Error(`Sprite size (${map.spritesheet.sprite_size.x}, ${map.spritesheet.sprite_size.y}) does not match what the map expected, (${map.sprite_size.x}, ${map.sprite_size.y})`);
         }
         
         if ((map.spritesheet.size.x !== size.x) || (map.spritesheet.size.y !== size.y)) {
-            throw `Spritesheet size (${map.spritesheet.size.x}, ${map.spritesheet.size.y}) does not match what the map expected, (${size.x}, ${size.y})`;
+            throw new Error(`Spritesheet size (${map.spritesheet.size.x}, ${map.spritesheet.size.y}) does not match what the map expected, (${size.x}, ${size.y})`);
         }
 
         const layerList = Array.from(xml.getElementsByTagName('layer'));
@@ -1954,32 +2015,7 @@ function loadMap(name, json, mapJSONUrl) {
             // Extract CSV values
             for (let y = 0, i = 0; y < map.size.y; ++y) {
                 for (let x = 0; x < map.size.x; ++x, ++i) {
-                    const gid = data[i];
-                    
-                    // See https://doc.mapeditor.org/en/stable/reference/tmx-map-format/#tile-flipping
-                    const tileFlipX = (gid & 0x80000000) !== 0;
-                    const tileFlipY = (gid & 0x40000000) !== 0;
-                    const tileFlipD = (gid & 0x20000000) !== 0;
-                    const tmxIndex  = (gid & 0x0fffffff) - 1;
-                    
-                    if (tmxIndex >= 0) {
-                        const sx = tmxIndex % columns;
-                        const sy = Math.floor(tmxIndex / columns);
-                        
-                        let sprite = map.spritesheet[sx][sy];
-                        
-                        if (tileFlipD) { sprite = sprite.rotated_90.y_flipped; }
-                        if (tileFlipX) { sprite = sprite.x_flipped; }
-                        if (tileFlipY) { sprite = sprite.y_flipped; }
- 
-                        console.assert(sprite.$spritesheet.$index[0] === spritesheetArray.indexOf(sprite.$spritesheet),
-                                       'bad spritesheet index during map loading');
-        
-                        console.assert(sprite);
-                        layer[x][flipY ? map.size.y - 1 - y : y] = sprite;
-                    } else {
-                        layer[x][flipY ? map.size.y - 1 - y : y] = undefined;
-                    } // if not empty
+                    layer[x][flipY ? map.size.y - 1 - y : y] = tmxSprite(map.spritesheet, data[i], columns);
                 } // x
             } // y
             
@@ -1999,7 +2035,7 @@ function loadMap(name, json, mapJSONUrl) {
         // Don't allow the array of arrays to be changed (just the individual elements)
         // Disabled to allow map resizing
         //Object.freeze(map.layer);
-    };
+    }
 
     // Start the process by loading the spritesheet data. We first have to load
     // the JSON for the spritesheet itself, which loadSpritesheet() expects to be
@@ -2012,33 +2048,6 @@ function loadMap(name, json, mapJSONUrl) {
     return map;
 }
 
-
-/** 
-
- Maps URLs to their contents for display and editing in the IDE.
- *Not* for caching purposes during loading. 
-    
- pngUrl  -> Image
- pyxlUrl -> text string of file contents
- jsonUrl -> text string of the .json file, not the parsed JSON object 
-
-
- When the gameSource.json is changed, fileContents for it is
- immediately regenerated to keep it from getting out of sync.
-*/
-let fileContents = {};
-
-/* Store the original value, unmodified, in fileContents so that it
-   can be accessed by the IDE for editing. */
-function jsonParser(source, url) {
-    console.assert(source !== undefined);
-    fileContents[url] = source;
-    return WorkJSON.parse(source);
-}
-
-
-/** Resource tracking for reporting limits in the IDE */
-let resourceStats = {};
 
 function modeNameToFileName(modeName) {
     return modeName.replace(/\*/, '') + '.pyxl';
@@ -2301,7 +2310,6 @@ function $parse(source, i) {
             }
             // consume the ']'
             return {result: a, next: i + 1}
-            break;
             
         case '{': // Object
             ++i;
@@ -2341,7 +2349,6 @@ function $parse(source, i) {
             }
             // consume the '}'
             return {result: t, next: i + 1}
-            break;
             
         default: // a constant
             // Scan until the next separator
@@ -2435,7 +2442,7 @@ function loadJSONGameConstant(json, container, key, gameURL, isDebugLayer) {
         case 'object': 
         {
             if (typeof json.value !== 'object') {
-                throw 'Object constant must have an object {} value field';
+                throw new Error('Object constant must have an object {} value field');
             }
             const object = {};
             for (const k of Object.keys(json.value)) {
@@ -2448,7 +2455,7 @@ function loadJSONGameConstant(json, container, key, gameURL, isDebugLayer) {
         case 'array':
         {
             if (! Array.isArray(json.value)) {
-                throw 'Array constant must have an array [] value field';
+                throw new Error('Array constant must have an array [] value field');
             }
             const array = [];
             array.length = json.value.length;
@@ -2456,6 +2463,7 @@ function loadJSONGameConstant(json, container, key, gameURL, isDebugLayer) {
                 loadJSONGameConstant(json.value[i], array, i, gameURL, isDebugLayer);
             }
             container[key] = array;
+            return;
         }
 
         default:
@@ -2466,7 +2474,7 @@ function loadJSONGameConstant(json, container, key, gameURL, isDebugLayer) {
     } else {
         // url case
         if (isDebugLayer) {
-            throw 'Constants loaded from urls not supported in debug.json (' + key + ')';
+            throw new Error('Constants loaded from urls not supported in debug.json (' + key + ')');
         }
 
         const constantURL = makeURLAbsolute(gameURL, json.url);
@@ -2483,7 +2491,7 @@ function loadJSONGameConstant(json, container, key, gameURL, isDebugLayer) {
                         container[key] = nullToUndefined(jsyaml.load(yaml));
                     }, undefined, undefined, true);
                 } else {
-                    throw 'Unsupported file format for ' + json.url;
+                    throw new Error('Unsupported file format for ' + json.url);
                 }
                 return;
 
@@ -2497,11 +2505,20 @@ function loadJSONGameConstant(json, container, key, gameURL, isDebugLayer) {
                 return;
 
             default:
-                throw json.type + ' constants do not support urls';
+                throw new Error(json.type + ' constants do not support urls');
         }
     }
 }        
 
+
+/* The fields of each vector constant type, which evalJSONGameConstant evaluates independently */
+const JSON_CONSTANT_VECTOR_FIELDS = Object.freeze({
+    xy:   ['x', 'y'],
+    xz:   ['x', 'z'],
+    xyz:  ['x', 'y', 'z'],
+    hsv:  ['h', 's', 'v'],
+    hsva: ['h', 's', 'v', 'a']
+});
 
 /** Evaluate a simple quadplay constant value from a JSON definition. 
     If allowFetch is true then loadManager.fetch calls may be made,
@@ -2517,7 +2534,11 @@ function evalJSONGameConstant(json) {
         // We only allow raw at top level because otherwise we'd have to traverse
         // constants during loading or load during constant evaluation, and would also
         // have to deal with this mess from the GUI.
-        throw 'Values with URLs only permitted during loading';
+        throw new Error('Values with URLs only permitted during loading');
+    }
+
+    if (Object.hasOwn(JSON_CONSTANT_VECTOR_FIELDS, json.type)) {
+        return evalJSONConstantFields(json.value, JSON_CONSTANT_VECTOR_FIELDS[json.type]);
     }
     
     switch (json.type) {
@@ -2529,132 +2550,83 @@ function evalJSONGameConstant(json) {
         return nullToUndefined(json.value);
         
     case 'number':
-        if (typeof json.value === 'number') {
-            return json.value;
-        } else {
-            return $parse(json.value.trim()).result;
-        }
-        break;
+        return (typeof json.value === 'number') ? json.value : $parse(json.value.trim()).result;
         
     case 'boolean': return (json.value === true) || (json.value === 'true');
 
     case 'string': 
-        if (typeof json.value === 'string') {
-            return json.value;
-        } else {
-            return $parse(json.value.trim()).result;
-        }
+        return (typeof json.value === 'string') ? json.value : $parse(json.value.trim()).result;
 
-    case 'xy':
-        return {x: evalJSONGameConstant(json.value.x),
-                y: evalJSONGameConstant(json.value.y)};
-
-    case 'xz':
-        return {x: evalJSONGameConstant(json.value.x),
-                z: evalJSONGameConstant(json.value.z)};
-        
-    case 'xyz':
-        return {x: evalJSONGameConstant(json.value.x),
-                y: evalJSONGameConstant(json.value.y),
-                z: evalJSONGameConstant(json.value.z)};
-
-    case 'hsv':
-        return {h: evalJSONGameConstant(json.value.h),
-                s: evalJSONGameConstant(json.value.s),
-                v: evalJSONGameConstant(json.value.v)};
-        
-    case 'hsva':
-        return {h: evalJSONGameConstant(json.value.h),
-                s: evalJSONGameConstant(json.value.s),
-                v: evalJSONGameConstant(json.value.v),
-                a: evalJSONGameConstant(json.value.a)};
-        
     case 'rgb':
-        if (typeof json.value === 'object') {
-            return {r: evalJSONGameConstant(json.value.r),
-                    g: evalJSONGameConstant(json.value.g),
-                    b: evalJSONGameConstant(json.value.b)};
-        } else if ((typeof json.value === 'string') && (json.value[0] === '#')) {
-            // Parse color
-            let c = parseHexColor(json.value.substring(1));
-            c = {r: c.r, g: c.g, b: c.b};
-            // Upgrade the source
-            json.value = c;
-            return c;
-        } else {
-            throw 'Illegal rgb value: ' + json.value;
-        }
-
     case 'rgba':
-        if (typeof json.value === 'object') {
-            return {r: evalJSONGameConstant(json.value.r),
-                    g: evalJSONGameConstant(json.value.g),
-                    b: evalJSONGameConstant(json.value.b),
-                    a: evalJSONGameConstant(json.value.a)};
-        } else if (typeof json.value === 'string' && json.value[0] === '#') {
-            // Parse color
-            const c = parseHexColor(json.value.substring(1));
-            // Upgrade the source
-            json.value = c;
-            return c;
-        } else {
-            throw 'Illegal rgba value: ' + json.value;
-        }
+        return evalJSONColorConstant(json);
 
     case 'distribution':
-        {
-            if (typeof json.value !== 'object') {
-                throw 'Distribution constant must have an object {} value field';
-            }
-            const keys = Object.keys(json.value);
-            const result = {};
-            for (let i = 0; i < keys.length; ++i) {
-                const key = keys[i];
-                result[key] = evalJSONGameConstant(json.value[key]);
-                if (typeof result[key] !== 'number') {
-                    throw 'Value for ' + key + ' of distribution constant must be a number';
-                }
-            }
-            return result;
-        }
+        return evalJSONDistributionConstant(json);
 
     case 'object':
-        {            
-            // TODO: Support objects with URLs
-            if (typeof json.value !== 'object') {
-                throw 'Object constant must have an object {} value field';
-            }
-            const keys = Object.keys(json.value);
-            const result = {};
-            for (let i = 0; i < keys.length; ++i) {
-                const key = keys[i];
-                result[key] = evalJSONGameConstant(json.value[key]);
-            }
-            return result;
+        // TODO: Support objects with URLs
+        if (typeof json.value !== 'object') {
+            throw new Error('Object constant must have an object {} value field');
         }
+        return evalJSONConstantFields(json.value, Object.keys(json.value));
 
     case 'array':
-        {
-            // TODO: Support arrays with URLs
-            if (! Array.isArray(json.value)) {
-                throw 'Array constant must have an array [] value field';
-            }
-            const result = [];
-            for (let i = 0; i < json.value.length; ++i) {
-                result.push(evalJSONGameConstant(json.value[i]));
-            }
-            return result;
+        // TODO: Support arrays with URLs
+        if (! Array.isArray(json.value)) {
+            throw new Error('Array constant must have an array [] value field');
         }
+        return json.value.map(evalJSONGameConstant);
 
     case 'reference':
-        {
-            throw 'References only permitted for top-level constants';
-            return undefined;
-        }
+        throw new Error('References only permitted for top-level constants');
 
     default:
-        throw 'Unrecognized data type: "' + json.type + '" in constant definition ' + JSON.stringify(json);
+        throw new Error('Unrecognized data type: "' + json.type + '" in constant definition ' + JSON.stringify(json));
     }
+}
+
+
+/* An object of evalJSONGameConstant applied to each of `fields` of `value` */
+function evalJSONConstantFields(value, fields) {
+    const result = {};
+    for (const field of fields) {
+        result[field] = evalJSONGameConstant(value[field]);
+    }
+    return result;
+}
+
+
+/* An rgb or rgba constant, whose value is an object of channels or a '#' hex string. A hex
+   string value is replaced in `json` by the parsed channels. */
+function evalJSONColorConstant(json) {
+    const fields = (json.type === 'rgb') ? ['r', 'g', 'b'] : ['r', 'g', 'b', 'a'];
+    if (typeof json.value === 'object') {
+        return evalJSONConstantFields(json.value, fields);
+    } else if ((typeof json.value === 'string') && (json.value[0] === '#')) {
+        // Parse color
+        let c = parseHexColor(json.value.substring(1));
+        if (json.type === 'rgb') { c = {r: c.r, g: c.g, b: c.b}; }
+        // Upgrade the source
+        json.value = c;
+        return c;
+    } else {
+        throw new Error('Illegal ' + json.type + ' value: ' + json.value);
+    }
+}
+
+
+function evalJSONDistributionConstant(json) {
+    if (typeof json.value !== 'object') {
+        throw new Error('Distribution constant must have an object {} value field');
+    }
+    const result = evalJSONConstantFields(json.value, Object.keys(json.value));
+    for (const key in result) {
+        if (typeof result[key] !== 'number') {
+            throw new Error('Value for ' + key + ' of distribution constant must be a number');
+        }
+    }
+    return result;
 }
 
 
@@ -2691,7 +2663,8 @@ function parseCSV(strData, trim, parse_as_strings) {
     strData = strData.trimEnd();
     
     const objPattern = /(,|\r?\n|\r|^)(?:"([^"]*(?:""[^"]*)*)"|([^,\r\n]*))/gi;
-    let arrMatches = null, data = [[]];
+    const data = [[]];
+    let arrMatches = null;
     while (arrMatches = objPattern.exec(strData)) {
         if (arrMatches[1].length && arrMatches[1] !== ',') {
             data.push([]);
@@ -2708,75 +2681,63 @@ function parseCSV(strData, trim, parse_as_strings) {
 
     // Look for quadplay special patterns and normalize array lengths
     if (! parse_as_strings) {
-        for (let r = 0; r < data.length; ++r) {
-            const array = data[r];
-            
+        for (const array of data) {
             for (let c = 0; c < array.length; ++c) {
-                let val = array[c];
-                
-                // Handle Excel/Google Sheets string formatting: ="..." -> string content
-                if (val && (typeof val === 'string') && /^=".*"$/.test(val)) {
-                    array[c] = val.slice(2, -1); // Remove =" and trailing "
-                    continue;
-                }
-                
-                const v = /^ *[-+]?[0-9]*\.?[0-9]*([eE][-+]?\d+)?(%|deg)? *$/.test(val) ? parseFloat(val) : NaN;
-                if (! isNaN(v)) {
-                    array[c] = v;
-                    val = val.trim();
-                    if (val.endsWith('%')) {
-                        array[c] /= 100;
-                    } else if (val.endsWith('deg')) {
-                        array[c] *= Math.PI / 180;
-                    }
-                } else if (val && (typeof val === 'string') && (val.length > 0)) {
-                    // May be a special string
-                    if (trim) {
-                        val = array[c] = array[c].trim();
-                    }
-
-                    switch (val) {
-                    case 'infinity': case '+infinity':
-                        array[c] = Infinity;
-                        break;
-                        
-                    case '-infinity':
-                        array[c] = -Infinity;
-                        break;
-                        
-                    case 'nil': case 'null':
-                        array[c] = undefined;
-                        break;
-                        
-                    case 'NaN': case 'nan':
-                        array[c] = NaN;
-                        break;
-                        
-                    case 'TRUE': case 'true':
-                        array[c] = true;
-                        break;
-                        
-                    case 'FALSE': case 'false':
-                        array[c] = false;
-                        break;
-                    
-                    default:
-                        if (/^[\$¥€£§][+\-0-9\.e]+$/.test(val)) {
-                            array[c] = parseFloat(val.substring(1));
-                        }                       
-                    } // switch
-                } // nonempty string
-            } // for each column
+                array[c] = parseCSVValue(array[c], trim);
+            }
         
             if (array.length < max) {
                 const old = array.length;
                 array.length = max;
-                array.fill(old, max, '');
+                array.fill('', old, max);
             }
         }
     }
 
     return data;
+}
+
+
+/* Values of the special strings in a CSV cell */
+const CSV_SPECIAL_VALUE_TABLE = Object.freeze({
+    'infinity': Infinity, '+infinity': Infinity, '-infinity': -Infinity,
+    'nil': undefined, 'null': undefined,
+    'NaN': NaN, 'nan': NaN,
+    'TRUE': true, 'true': true, 'FALSE': false, 'false': false
+});
+
+
+/* The value of a CSV cell string: a number (with % and deg units and currency prefixes), a
+   special value from CSV_SPECIAL_VALUE_TABLE, the content of an Excel ="..." string, or the
+   string itself, trimmed when `trim` is true */
+function parseCSVValue(val, trim) {
+    // Handle Excel/Google Sheets string formatting: ="..." -> string content
+    if (val && (typeof val === 'string') && /^=".*"$/.test(val)) {
+        return val.slice(2, -1); // Remove =" and trailing "
+    }
+    
+    const v = /^ *[-+]?[0-9]*\.?[0-9]*([eE][-+]?\d+)?(%|deg)? *$/.test(val) ? parseFloat(val) : NaN;
+    if (! isNaN(v)) {
+        val = val.trim();
+        if (val.endsWith('%')) {
+            return v / 100;
+        } else if (val.endsWith('deg')) {
+            return v * Math.PI / 180;
+        }
+        return v;
+    }
+
+    if (! val || (typeof val !== 'string')) { return val; }
+
+    // May be a special string
+    if (trim) { val = val.trim(); }
+
+    if (Object.hasOwn(CSV_SPECIAL_VALUE_TABLE, val)) {
+        return CSV_SPECIAL_VALUE_TABLE[val];
+    } else if (/^[\$¥€£§][+\-0-9\.e]+$/.test(val)) {
+        return parseFloat(val.substring(1));
+    }
+    return val;
 }
 
 
@@ -2918,6 +2879,7 @@ async function extractFromZip(zipData, zipUrl) {
     invokes callback() if it is specified.
  */
 function loadTXT(txtURL, definition, outputObject, outputField, callback) {
+    void definition;
     console.assert(outputObject);
     const isZip = txtURL.toLowerCase().endsWith('.zip');
     loadManager.fetch(txtURL, 

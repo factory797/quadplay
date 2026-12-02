@@ -162,7 +162,7 @@ function onTouchesChanged(event) {
     }
     
     // Processes all touches to see what is currently pressed
-    for (let t in activeTouchTracker) {
+    for (const t in activeTouchTracker) {
         const touch = activeTouchTracker[t];
         let touchPressed = true;
 
@@ -207,7 +207,7 @@ function onTouchesChanged(event) {
     // prevent/stop that event so that we don't get a synthetic mouse event
     // or scroll.
     for (let i = 0; i < event.changedTouches.length; ++i) {
-        let touch = event.changedTouches[i];
+        const touch = event.changedTouches[i];
         for (let j = 0; j < emulatorButtonArray.length; ++j) {
             if (inElement(touch, emulatorButtonArray[j])) {
                 event.preventDefault();
@@ -303,6 +303,7 @@ function onMouseDownOrMove(event) {
         fakeMouseEvent.target = event.target;
         return onTouchStartOrMove(fakeMouseEvent);
     }
+    return false;
 }
 
 

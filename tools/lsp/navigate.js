@@ -1,9 +1,3 @@
-/// <reference path="assist.js" />
-/// <reference path="definitions.js" />
-/// <reference path="game_files.js" />
-/// <reference path="paths.js" />
-/// <reference path="protocol.js" />
-/// <reference path="../../console/WorkJSON.js" />
 // Definition, references, rename and documentSymbol over the scan records of a game's files. State fields: documents, scans (game.json
 // path to a Map of file path to records, in game.json order), unlisted (path of a file that no game.json lists to its records),
 // identifier, index, fileRenameSupport.

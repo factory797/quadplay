@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 
-import argparse
-import os
+""" Generate the reference .sound.json for quadplay sounds. """
+
+# Python standard library
+import argparse, os
+from typing import Any
+
 import workjson
 
 
@@ -13,7 +17,7 @@ def detect_default_game():
     return os.path.basename(os.getcwd())
 
 
-def _stringify_json(blob_dict):
+def _stringify_json(blob_dict: Any) -> str:
     return workjson.dumps(
         blob_dict,
         sort_keys=False,
@@ -45,20 +49,19 @@ def parse_args():
         'filepath',
         type=str,
         nargs='+',
-        help='Files that do stuff'
+        help='Sound files to generate .sound.json files for'
     )
     parser.add_argument(
         '-g',
         '--game',
         default=detect_default_game(),
         type=str,
-        help='Name of the game to add the sprite to.  It not provided, will'
-        ' not add to game json.'
+        help='Name of the game to add the sound to.  Defaults to the current directory name.'
     )
     return parser.parse_args()
 
 
-def _add_sound(snd_path, dryrun=False, force=False):
+def _add_sound(snd_path: str, dryrun: bool = False, force: bool = False) -> tuple[str, str]:
     basename, ext = os.path.splitext(snd_path)
     dirname = os.path.dirname(basename)
     basename = os.path.basename(basename)
@@ -66,7 +69,7 @@ def _add_sound(snd_path, dryrun=False, force=False):
 
     if os.path.exists(json_name) and not force:
         raise RuntimeError(
-            "Json file already exists, use --force to overwrite."
+            "{} already exists, use --force to overwrite.".format(json_name)
         )
 
     result = {
@@ -82,17 +85,17 @@ def _add_sound(snd_path, dryrun=False, force=False):
                 json_text
             )
         )
-        return
+        return basename, json_name
 
     with open(json_name, 'w') as fo:
         fo.write(json_text)
 
-    print("created: {}".format(json_text))
+    print("created: {}".format(json_name))
 
     return basename, json_name
 
 
-def _add_sound_to_game(sound_asset_name, sound_asset_path, game_json):
+def _add_sound_to_game(sound_asset_name: str, sound_asset_path: str, game_json: dict[str, Any]) -> None:
     game_json["assets"][sound_asset_name + "_snd"] = sound_asset_path
 
 
@@ -103,10 +106,7 @@ def main():
     game_json_path = "{}.game.json".format(args.game)
     if not os.path.exists(game_json_path):
         raise RuntimeError(
-            "{} does not exist, run from same directory as {}, or set --game"
-            "".format(
-                game_json_path
-            )
+            "{} does not exist.  Run from the directory that contains it, or pass --game with the game name.".format(game_json_path)
         )
 
     with open(game_json_path, 'r') as fi:

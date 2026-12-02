@@ -31,7 +31,7 @@ Matter.Pair.update =
         // Call parent version
         superMethod(pair, collision, timestamp);
 
-        var parentA = collision.parentA,
+        const parentA = collision.parentA,
             parentB = collision.parentB;
         
         pair.friction = Math.sqrt(parentA.friction * parentB.friction);

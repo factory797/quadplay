@@ -13,6 +13,25 @@ let myOnlineName;
 const NET_ID_PREFIX = 'qp000';
 const MAX_ONLINE_NAME_LENGTH = 7;
 
+/* Is this machine currently hosting online play? */
+let isHosting = false;
+let isGuesting = false;
+
+/* Used on the host side to requestFrame() on the host side */
+let hostVideoStream = null;
+
+/* On the host. The stream is hostAudioDestination.stream */
+let hostAudioDestination = null;
+
+/* The audio on the guest */
+const guestAudioSourceNode = null;
+
+let myGuestPlayerIndex = null;
+
+let myPeer = null;
+
+const connectedGuestArray = [];
+
 const onlineQRCode = new QRCode('onlineQRCode', {correctLevel: QRCode.CorrectLevel.M, width:128, height:128});
 
 // Expose as read-only to the runtime
@@ -37,7 +56,8 @@ const ONLINE_INPUT_PERIOD = Math.floor(1000 / 120);
 // the quadplay server when on http (which does not support wss yet)
 // and the default PeerJS server when on https.
 
-const PEER_CONFIG = true ? {} :
+const USE_DEFAULT_PEER_SERVER = true;
+const PEER_CONFIG = USE_DEFAULT_PEER_SERVER ? {} :
       {host: 'peer.pixelverse.org',
        port: 9002,
        secure: true,
@@ -107,9 +127,6 @@ function keepAlive(dataConnection, setWarning, dropCallback) {
     // Undefined until the first message comes in
     let lastTime = undefined;
 
-    // Save the ID, which may become invalid if the connection fails
-    const elementID = '_' + dataConnection.peer;
-
     function ping() {
         if (! dataConnection.open) {
             console.log('dataConnection closed in keepAlive.ping(). Stopping KEEP_ALIVE callbacks');
@@ -138,6 +155,7 @@ function keepAlive(dataConnection, setWarning, dropCallback) {
     }
 
     dataConnection.messageHandlerTable[KEEP_ALIVE_MESSAGE.type] = function (data) {
+        void data;
         lastTime = keepAliveTime();
     };
 
@@ -185,7 +203,7 @@ function generateNetID() {
 /* Returns an array of six words */
 function netIDToWords(id) {
     id = parseInt(id.substring(NET_ID_PREFIX.length));
-    let list = [];
+    const list = [];
     for (let word = 0; word < 6; ++word) {
         list.push(capitalize(NET_ID_WORD_TABLE[word][id & 31]));
         id >>= 5;
@@ -290,7 +308,7 @@ function notifyGuestsOfPostEffects() {
 
 /* Forcibly remove this guest */
 function disconnectGuest(index) {
-    if (index !== 1 && index !== 2 && index !== 3) { throw 'Can only disconnect guests with index 1, 2, 3'; }
+    if (index !== 1 && index !== 2 && index !== 3) { throw new Error('Can only disconnect guests with index 1, 2, 3'); }
     
     if (isHosting && QRuntime.gamepad_array[index].$status === 'guest') {
         for (let i = 0; i < connectedGuestArray.length; ++i) {
@@ -383,7 +401,8 @@ function startHosting() {
     });
     */
 
-    if (false && ! deployed) {
+    const SHOW_LOCAL_MONITOR = false;
+    if (SHOW_LOCAL_MONITOR && ! deployed) {
         // Local monitor when debugging
         const videoElement = document.getElementById('guestVideo');
         videoElement.style.zIndex = 100;
@@ -802,6 +821,7 @@ function startGuesting(hostNetID) {
               });
     
     myPeer.on('open', function (id) {
+        void id;
         // PeerJS has a bug where the 'stream' event handler is
         // called once per track instead of once per stream. We're
         // connecting streams with a single track so that doesn't
@@ -988,24 +1008,5 @@ function sendToAllGuests(message) {
     }
 }
 
-
-/* Is this machine currently hosting online play? */
-let isHosting = false;
-let isGuesting = false;
-
-/* Used on the host side to requestFrame() on the host side */
-let hostVideoStream = null;
-
-/* On the host. The stream is hostAudioDestination.stream */
-let hostAudioDestination = null;
-
-/* The audio on the guest */
-let guestAudioSourceNode = null;
-
-let myGuestPlayerIndex = null;
-
-let myPeer = null;
-
-const connectedGuestArray = [];
 myHostNetID = quadplayStorage.getItem('myHostNetID') || changeMyHostNetID();
 myOnlineName = quadplayStorage.getItem('myOnlineName') || getQueryString('name') || 'Unknown';

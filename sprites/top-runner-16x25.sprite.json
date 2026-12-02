@@ -49,7 +49,7 @@
         "blue_shoot_arms": {"x": 2, "y": 6},
         "green_shoot_arms": {"x": 3, "y": 6},
         "pink_shoot_arms": {"x": 4, "y": 6},
-        "purple_shoot_arms": {"x": 5, "y": 6},
+        "purple_shoot_arms": {"x": 5, "y": 6}
     },
     "license": "By Morgan McGuire 2020 and Tokka. https://opengameart.org/content/top-down-runner. Available as CC-By 3.0"
 }

@@ -3,10 +3,9 @@
 // Options set here are the *theme* defaults for anything a document did not set
 // before loading this file.
 //
-// Everything with a name in the published style vocabulary is set
-// here. What stays in quadplay.css is what the vocabulary cannot say: custom
-// properties, pseudo-elements, media queries, and the classes the manual's own
-// markup uses.
+// This file sets everything that has a name in the published style
+// vocabulary. quadplay.css contains the custom properties, the pseudo-elements,
+// the media queries, and the classes in the manual's own markup.
 ( window.markdeepOptions ||=[] ).push({
     stylesheets: {quadplay: 'quadplay.css'},
     favicon:    '../console/icons/favicon-64x64.png',
@@ -18,10 +17,10 @@
     enableColorSchemeChoice: false,
 
     // The display face for the headings and the body face, both vendored beside
-    // the theme. A theme stylesheet cannot declare them: @font-face there
-    // resolves its src correctly, but the renderer needs the faces before it
-    // emits anything that uses them, and its own stylesheet goes first.
-    // `src` resolves against the theme's own directory.
+    // the theme. The renderer needs the faces before it emits anything that
+    // uses them, and it loads its own stylesheet before the theme stylesheet,
+    // so the faces are declared here. `src` resolves against the theme's own
+    // directory.
     fontFaces: [{fontFamily: 'quadplay', src: '../console/Audiowide-Regular.ttf'},
                 {fontFamily: 'Roboto',   src: 'Roboto-Light.ttf'}],
 
@@ -57,7 +56,7 @@
         // body face at the weight the group gives them.
         heading: {fontFamily: "Roboto, Arial, Helvetica, sans-serif",
                   fontWeight: '300',
-                  // Markdeep's own dark heading color is white; these carry a
+                  // Markdeep's own dark heading color is white; these have a
                   // shadow against the grey page, as the links do.
                   textShadow: '0px 1px 2px rgba(0,0,0,0.5)'},
 
@@ -82,8 +81,8 @@
 
         code:    {fontSize: '90%'},
 
-        // Every listing is a panel, not only a tilde-fenced one: the manual is
-        // mostly backtick fences and indented code. The colors come from the
+        // Every listing is a panel, including the backtick fences and indented
+        // code that make up most of the manual. The colors come from the
         // variables quadplay.css sets, so the panel and the page move together.
         listing: {fontSize: '100%',
                   backgroundColor: 'var(--code-background)',

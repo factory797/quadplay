@@ -40,8 +40,8 @@ for y < BATTLE_GRID_SIZE.y:
 // player is currently aiming.
 let player_trajectory
 
-// we compute the enemy trajectories and store them rather than computing while
-// drawing.  this is so that we draw things like "threatened" squares and also
+// we compute the enemy trajectories once and store them for drawing.  this is
+// so that we draw things like "threatened" squares and also
 // semi-efficiently figure out something to do on hover.
 let enemy_trajectories
 

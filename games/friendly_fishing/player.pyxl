@@ -413,7 +413,7 @@ def player_reeled_in_fully(player):
 
     // If there was a fish caught, create additional animation
     if fish:
-        // Landed the fish
+        // Caught the fish
         // Adjust units to make sense for large mouth bass
         const mass = fish.size.x * fish.size.y / 21
         const length = ⌊fish.size.x * 140%⌋

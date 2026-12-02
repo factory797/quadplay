@@ -13,10 +13,7 @@
     ],
     "start_mode": "Play",
     "docs": [
-        {
-            "name": "jam_notes",
-            "url": "jam_notes.md.html"
-        }
+        "jam_notes.md.html"
     ],
     "assets": {
         "font": "quad://fonts/deja-8.font.json",

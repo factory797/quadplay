@@ -76,7 +76,7 @@ def ball_draw(ball):
 
 // Convert frame number to ♪-count
 def frame_to_beat(f):
-    // frame * (b/m / (60 s/m * 60 frame/s))
+    // frame * (beats/minute / (seconds/minute * frames/second))
     return ⌊f * tempo / (60 * 60)⌋
 
 

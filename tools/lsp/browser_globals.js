@@ -10,7 +10,6 @@
 "use strict";
 
 // TypeScript accepts a redeclaration of the DOM's `location` only as a var of the same type
-// eslint-disable-next-line no-var
 /** @type {Location} */ var location = /** @type {any} */ ({href: ""});
 
 (function () {

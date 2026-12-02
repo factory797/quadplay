@@ -203,7 +203,7 @@ function* $find_move(player_index, game_state, generate_moves, make_move, static
 
 
 function make_move_finder(player_index, game_state, generate_moves, make_move, static_evaluate, max_depth = 2, unpredictability = 0, debug_move_to_string = undefined) {
-    const f = $find_move(player_index, game_state, generate_moves, make_move, static_evaluate, max_depth, unpredictability, debug_move_to_string, 0, 1);
+    const f = $find_move(player_index, game_state, generate_moves, make_move, static_evaluate, max_depth, unpredictability, debug_move_to_string);
 
     return function (time = 1 / 240) {
         const end = now() + time;
@@ -224,7 +224,7 @@ function make_move_finder(player_index, game_state, generate_moves, make_move, s
 
 
 function find_move(player_index, game_state, generate_moves, make_move, static_evaluate, max_depth = 2, unpredictability = 0, debug_move_to_string = undefined) {
-    return make_move_finder(player_index, game_state, generate_moves, make_move, static_evaluate, max_depth, unpredictability, debug_move_to_string = undefined)(Infinity).move;
+    return make_move_finder(player_index, game_state, generate_moves, make_move, static_evaluate, max_depth, unpredictability, debug_move_to_string)(Infinity).move;
 }
 
 
@@ -245,6 +245,8 @@ function map_find_path(map, start, goal, edgeCost, costLayer, use_sprite_id) {
         }
         
         edgeCost = function (A, B, m) {
+            void A;
+            void m;
             const sprite = get_map_sprite(map, B, costLayer);
             if (sprite === undefined) { return 1; }
             const cost = edgeTable.get(use_sprite_id ? sprite.id : sprite);
@@ -253,6 +255,7 @@ function map_find_path(map, start, goal, edgeCost, costLayer, use_sprite_id) {
     }
 
     function estimatePathCost(A, B, m) {
+        void m;
         let dx = $Math.abs(A.x - B.x);
         let dy = $Math.abs(A.y - B.y);
         if (map.loop_x) { dx = $Math.min(dx, map.size.x - 1 - dx); }
@@ -261,6 +264,7 @@ function map_find_path(map, start, goal, edgeCost, costLayer, use_sprite_id) {
     }
 
     function getNeighbors(node, m) {
+        void m;
         const neighbors = [];
         if (node.x > 0) {
             neighbors.push({x:node.x - 1, y:node.y});

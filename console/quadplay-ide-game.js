@@ -5,6 +5,14 @@
 
 "use strict";
 
+const licenseTable = {
+    All: 'All Rights Reserved. Redistribution prohibited.',
+    GPL: 'Open source under the GPL-3.0-only license https://www.gnu.org/licenses/gpl-3.0.html',
+    MIT: 'Open source under the MIT license https://opensource.org/licenses/MIT',
+    BSD: 'Open source under the BSD 3-Clause license https://opensource.org/licenses/BSD-3-Clause',
+    CC0: 'Released into the public domain; CC0 licensed https://creativecommons.org/share-your-work/public-domain/cc0/'
+};
+
 function onProjectLicensePreset(license) {
     const projectLicense = document.getElementById('projectLicense');
     projectLicense.value = licenseTable[license];
@@ -40,7 +48,7 @@ function onProjectBumpVersion() {
             const width = orig.length;
             let n = parseInt(orig, 10) + carry;
             if (n.toString().length > width) {
-                // Carry over
+                // Overflow: carry 1 to the next field to the left
                 n = 0;
                 carry = 1;
             } else {
@@ -53,7 +61,7 @@ function onProjectBumpVersion() {
     } else if (/^\d+$/.test(oldValue)) {
         // Pure integer
         const width = oldValue.length;
-        let n = parseInt(oldValue, 10) + 1;
+        const n = parseInt(oldValue, 10) + 1;
         newValue = n.toString().padStart(width, '0');
         updated = true;
     }
@@ -94,7 +102,7 @@ function onProjectMetadataChanged() {
     for (let f = 0; f < boolFields.length; ++f) {
         const name = boolFields[f];
         const key = name.replace(/ /g, '_').toLowerCase();
-        json[key] = document.getElementById('project_' + key).checked ? true : false;
+        json[key] = document.getElementById('project_' + key).checked;
     }
 
     const mn = parseInt(document.getElementById('projectMinPlayers').value);
@@ -156,16 +164,6 @@ function onProjectScreenSizeChange(target) {
     gameSource.json.screen_size = res;
     serverSaveGameJSON();
 }
-
-///////////////////////////////////////////////////////////////////////////////////////////
-
-const licenseTable = {
-    All: 'All Rights Reserved. Redistribution prohibited.',
-    GPL: 'Open source under the GPL-3.0-only license https://www.gnu.org/licenses/gpl-3.0.html',
-    MIT: 'Open source under the MIT license https://opensource.org/licenses/MIT',
-    BSD: 'Open source under the BSD 3-Clause license https://opensource.org/licenses/BSD-3-Clause',
-    CC0: 'Released into the public domain; CC0 licensed https://creativecommons.org/share-your-work/public-domain/cc0/'
-};
 
 
 function onProjectInitialModeChange(newStartModeName) {
@@ -372,13 +370,16 @@ function makeGame(srcURL) {
                 src_url: srcURL
             },
             function (response, code) {
+                void code;
                 // Success. Load the new game and reselect the main page.
                 loadGameAndConfigureUI(response.game, function () {
                     onProjectSelect(document.getElementsByClassName('projectTitle')[0], 'game');
                 });
             },
             
-            function (resonse, code) {
+            function (response, code) {
+                void response;
+                void code;
                 // Failure. Warn the user why
                 alert(`Could not create the game "${gameName}" because a similar directory name "${gameDir}" already exists in your my_quadplay folder in your home folder.`);
             });

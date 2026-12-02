@@ -1,8 +1,3 @@
-/// <reference path="api_index.js" />
-/// <reference path="protocol.js" />
-/// <reference path="compile.js" />
-/// <reference path="assist.js" />
-/// <reference path="navigate.js" />
 
 // Language server for Pyxlscript: the server state, the method table, lifecycle, document sync, and the helpers that the other
 // server modules share. Defines the global `Server`. Positions are zero-based lines and UTF-16 code unit offsets. The server is

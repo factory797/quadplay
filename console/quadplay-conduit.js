@@ -32,6 +32,14 @@ const conduitNetwork = {
     // to route errors on peer to the appropriate attempt.
     pending_discovery_connections: {},
 
+    // Maps a group netid to the discovery server state (peer object and client_table) for
+    // that group. An entry exists only if this node is also the discovery server for the group,
+    // which occurs if it is the first member of the group or if the previous server went offline
+    // and this node took over. This is empty for most nodes. A conduit on this node registers
+    // with its own group's entry directly, because a phone on a cellular network may be unable
+    // to open a WebRTC connection to itself.
+    discovery_server_table: {},
+
     // Queue of functions to execute when the peer comes online
     // Usually contains only one function (from make_conduit calls during startup)
     work_queue: [],
@@ -274,6 +282,16 @@ conduitNetwork.init = function init(node_netid) {
 conduitNetwork.make_conduit = function make_conduit(netid = "group_netid 0000") {
     conduitNetwork.init();
 
+    const conduit = create_conduit(netid);
+    connect_conduit(conduit);
+    return conduit;
+}
+
+
+/* Returns a new sealed conduit for `netid` with status 'pending' and no connections,
+   registered in conduitNetwork.open_conduits. make_conduit() connects it to the
+   group or node `netid`. For an incoming connection, `netid` is the remote node. */
+function create_conduit(netid) {
     const conduit = {
         // kind: 'group' or 'node'
         $kind: netid.startsWith('group_netid') ? 'group' : 'node',
@@ -295,13 +313,6 @@ conduitNetwork.make_conduit = function make_conduit(netid = "group_netid 0000") 
 
         // group: peerjs connection from the client to the discovery server, which is usually not on this node
         $discovery_dataconnection: null,
-
-        // Discovery server state (peer object and client_table). This is only used if this node
-        // is also the discovery server for the group, which occurs if it is the first member of
-        // the group or if the previous server went offline and this node took over. This is null
-        // for most nodes. The state is stored here only to prevent garbage collection and to
-        // support debugging. It is never explicitly referenced in the implementation.
-        $discovery_server: null,
 
         // Maps netids to Peerjs dataconnections for group connections. This is the list of all other
         // peer nodes maintained by the client.
@@ -332,6 +343,14 @@ conduitNetwork.make_conduit = function make_conduit(netid = "group_netid 0000") 
     // Add conduit as WeakRef to the set for disconnection handling
     conduitNetwork.open_conduits.add(new WeakRef(conduit));
 
+    return conduit;
+}
+
+
+/* Connects a conduit from make_conduit() to its group or node, now or when the
+   signalling server connection opens. */
+function connect_conduit(conduit) {
+    const netid = conduit.netid;
     let connectFunction;
 
     // If this is a group connection, connect to the discovery server for this netid. It will have 
@@ -361,8 +380,6 @@ conduitNetwork.make_conduit = function make_conduit(netid = "group_netid 0000") 
   } else if (conduitNetwork.status === 'pending' || conduitNetwork.status === 'offline') {
         conduitNetwork.work_queue.push(connectFunction);
     }
-
-    return conduit;
 }
 
 
@@ -374,6 +391,20 @@ conduitNetwork.get_node_netid = function get_node_netid() {
 }
 
 
+/* Set the netid for this node, for a node that other nodes connect to by a fixed
+   netid. Closes every conduit and connects to the signalling server under the
+   new netid. */
+conduitNetwork.set_node_netid = function set_node_netid(node_netid) {
+    // Checked before the reset so that an illegal argument leaves the conduits open
+    if (typeof node_netid !== 'string' || ! node_netid.startsWith('node_netid ')) {
+        throw new Error('set_node_netid() requires a string that begins with "node_netid "');
+    }
+
+    conduitNetwork.reset_conduits(false);
+    conduitNetwork.init(node_netid);
+}
+
+
 /* Get the network status: 'pending', 'online', or 'offline'.
    This indicates the connection status to the PeerJS signaling server. */
 conduitNetwork.get_conduit_online_status = function get_conduit_online_status() {
@@ -382,71 +413,35 @@ conduitNetwork.get_conduit_online_status = function get_conduit_online_status() 
 }
 
 
-/* Create a single conduit that will accept incoming connections to this node's netid.
-   Processes any queued incoming connections that were received before this call. */
-conduitNetwork.conduit_listen = function conduit_listen(netid = conduitNetwork.node_netid) {
+/* Call every frame on a node that other nodes connect to by its netid. Calls
+   new_conduit_handler(conduit) once for each node that connected to this node
+   with make_conduit() since the previous call, in arrival order. `conduit.netid`
+   is the netid of that node. */
+conduitNetwork.conduit_listen = function conduit_listen(new_conduit_handler) {
+    if (typeof new_conduit_handler !== 'function') {
+        throw new Error('conduit_listen() requires a new_conduit_handler function');
+    }
+
     conduitNetwork.init();
-    
-    if (netid !== conduitNetwork.node_netid) {
-        conduitNetwork.log('Warning: conduit_listen called with netid', netid, 'but node_netid is', conduitNetwork.node_netid);
-    }
-    
-    // Create a single conduit for this netid
-    const conduit = {
-        $kind: 'node',
-        $receive_queue: [],
-        $leave_queue: [],
-        $status: 'online',
-        $discovery_dataconnection: null,
-        $discovery_server: null,
-        $peer_dataconnection_table: {},
-    };
-    
-    Object.defineProperty(conduit, 'netid', {value: netid, writable: false});
 
-    Object.defineProperty(conduit, 'status', {get() {
-        if (conduitNetwork.$status === 'offline') {
-            return 'offline';
-        } else {
-            return conduit.$status;
-        }
-    }});
-    
-    Object.seal(conduit);
-    
-    conduitNetwork.open_conduits.add(new WeakRef(conduit));
-    
-    // Process any queued incoming connections for this netid
-    const processedConnections = [];
-    for (let i = conduitNetwork.listen_queue.length - 1; i >= 0; i--) {
-        const pending = conduitNetwork.listen_queue[i];
-        if (pending.conduit_netid === netid) {
-            // Set up the connection for this conduit
-            const connection = pending.peerjs_dataconnection;
-
-            conduit.$peer_dataconnection_table[pending.from_netid] = connection;
-            connection.on('data', makeMessageHandler(conduit, pending.from_netid));
-            connection.on('close', makeCloseHandler(conduit, pending.from_netid));
-            connection.on('error', makeErrorHandler(conduit, pending.from_netid));
-            
-            // Remove from pending queue
-            conduitNetwork.listen_queue.splice(i, 1);
-            processedConnections.push(pending.from_netid);
-        }
+    // A handler may call conduit_listen() or reset_conduits(), so remove each
+    // conduit from the queue before the handler runs
+    while (conduitNetwork.listen_queue.length > 0) {
+        new_conduit_handler(conduitNetwork.listen_queue.shift());
     }
-    
-    return conduit;
 }
 
 
-/* Send this message, which can be any serializable message. 
-   */
+/* Send this message, which can be any serializable message, on a conduit or on
+   every conduit in an array of conduits. Serializes the message once. */
 conduitNetwork.conduit_send = function conduit_send(conduit, message) {
     const packet = serialize(message, quadplaySerializeTransform);
-    // Send to everyone (which for a single connection is one element)
-    for (const dataconnection of Object.values(conduit.$peer_dataconnection_table)) {
-        if (dataconnection.open) {
-            dataconnection.send(packet);
+    for (const target of Array.isArray(conduit) ? conduit : [conduit]) {
+        // Send to everyone (which for a single connection is one element)
+        for (const dataconnection of Object.values(target.$peer_dataconnection_table)) {
+            if (dataconnection.open) {
+                dataconnection.send(packet);
+            }
         }
     }
 }
@@ -503,6 +498,13 @@ conduitNetwork.conduit_close = function conduit_close(conduit) {
             conduit.$discovery_dataconnection.close();
             conduit.$discovery_dataconnection = null;
         }
+
+        // Leave the client table of a discovery server on this node, which the
+        // conduit registered with directly. The discovery server stays up.
+        const server = conduitNetwork.discovery_server_table[conduit.netid];
+        if (server) {
+            delete server.client_table[conduitNetwork.node_netid];
+        }
         
     } else if (conduit.$kind === 'node') {
         // For single conduits, add all connected peers to leave queue and close connections
@@ -511,14 +513,12 @@ conduitNetwork.conduit_close = function conduit_close(conduit) {
             if (dataconnection) {
                 // Add to leave queue
                 conduit.$event_queue.push({type: 'leave', node_netid: peer_netid});
-                
-                // Close the PeerJS connection if not already closed
-                if (dataconnection.open) {
-                    dataconnection.close();
-                }
+
+                // Close the PeerJS connection, including one that is still connecting
+                dataconnection.close();
             }
         }
-        
+
         // Clear the peer table
         conduit.$peer_dataconnection_table = {};
         
@@ -560,7 +560,15 @@ conduitNetwork.reset_conduits = function reset_conduits(preserve_id) {
     
     // Clear pending discovery connections
     conduitNetwork.pending_discovery_connections = {};
-    
+
+    // Stop hosting discovery servers. The table empties first so that the
+    // 'disconnected' handler of each server ignores its own destruction.
+    const discovery_server_array = Object.values(conduitNetwork.discovery_server_table);
+    conduitNetwork.discovery_server_table = {};
+    for (const server of discovery_server_array) {
+        server.peer.destroy();
+    }
+
     // Close the main peer connection if it exists
     if (conduitNetwork.peer) {
         conduitNetwork.peer.destroy();
@@ -607,7 +615,7 @@ conduitNetwork.get_conduit_diagnostic_code = function get_conduit_diagnostic_cod
         discovery_timeouts: diagnostic.discovery_timeouts,
         takeover_attempts: diagnostic.takeover_attempts,
         takeover_result: diagnostic.takeover_result,
-        discovery_server: !! (conduit && conduit.$discovery_server),
+        discovery_server: !! (conduit && conduitNetwork.discovery_server_table[conduit.netid]),
         ice_state: diagnostic.ice_state,
         ice_host: diagnostic.ice_host,
         ice_srflx: diagnostic.ice_srflx,
@@ -729,7 +737,7 @@ const DIAGNOSTIC_FIELD_ARRAY = Object.freeze([
     {name: 'network_status', bits: 2, values: ['uninitialized', 'pending', 'online', 'offline']},
 
     // conduit.status, or 'none' for a nil conduit
-    {name: 'conduit_status', bits: 3, values: ['none', 'pending', 'online', 'offline', 'closed', 'open']},
+    {name: 'conduit_status', bits: 3, values: ['none', 'pending', 'online', 'offline', 'closed']},
 
     // Type of the most recent peer.js error on this node's peer since the page loaded
     {name: 'peer_error', bits: 4, values: ['none', 'browser-incompatible', 'disconnected', 'invalid-id', 'invalid-key', 'network', 'peer-unavailable', 'ssl-unavailable', 'server-error', 'socket-error', 'socket-closed', 'unavailable-id', 'webrtc', 'other']},
@@ -889,11 +897,14 @@ function register_incoming_connection(peerjs_dataconnection) {
     
     // Check if this is a single conduit connection (references this node's own netid)
     if (conduit_netid === conduitNetwork.node_netid) {
-        conduitNetwork.listen_queue.push({
-            peerjs_dataconnection: peerjs_dataconnection,
-            from_netid: from_netid,
-            conduit_netid: conduit_netid
-        });
+        // The conduit receives events from now, and conduit_listen() delivers it to the game
+        const conduit = create_conduit(from_netid);
+        conduit.$peer_dataconnection_table[from_netid] = peerjs_dataconnection;
+        peerjs_dataconnection.on('data', makeMessageHandler(conduit, from_netid));
+        peerjs_dataconnection.on('close', makeCloseHandler(conduit, from_netid));
+        peerjs_dataconnection.on('error', makeErrorHandler(conduit, from_netid));
+        peerjs_dataconnection.on('open', makeNodeOpenHandler(conduit));
+        conduitNetwork.listen_queue.push(conduit);
         return;
     }
     
@@ -937,6 +948,22 @@ function connect_to_discovery_server(conduit, group_netid) {
         conduitNetwork.work_queue.push(function () {
             connect_to_discovery_server(conduit, group_netid);
         });
+        return;
+    }
+
+    const hosted_server = hosted_discovery_server(group_netid);
+    if (hosted_server) {
+        // This node is the discovery server, so the conduit registers with it as a
+        // remote client does, without a connection: it receives the list of the
+        // other clients, and then joins the table that later clients receive.
+        conduitNetwork.log('Registered with the discovery server on this node');
+        const peer_list = Object.keys(hosted_server.client_table).filter(function (node_netid) {
+            return node_netid !== conduitNetwork.node_netid;
+        });
+
+        // The other clients map to their connections. This node has no connection to itself.
+        hosted_server.client_table[conduitNetwork.node_netid] = null;
+        receive_peer_list(conduit, peer_list);
         return;
     }
 
@@ -1071,22 +1098,7 @@ function connect_to_discovery_server(conduit, group_netid) {
 
         // Set up the data handler to receive peer list
         dataconnection.on('data', function (peer_list) {
-            conduitNetwork.log('Received peer list from discovery server:', peer_list);
-            // Connect to all peers that we don't already know about
-            for (const node_netid of peer_list) {
-                if (! conduit.$peer_dataconnection_table[node_netid]) {
-                    connect_to_peer(conduit, node_netid);
-                    // Enqueue join event for discovered peer
-                    conduit.$event_queue.push({type: 'join', node_netid: node_netid});
-                }
-            }
-            
-            // Change status when peer list arrives (even if empty)
-            conduit.$status = 'online';
-            if (diagnostic.online_time === null) {
-                diagnostic.online_time = performance.now();
-            }
-            conduitNetwork.log('Conduit status changed to online. Connected to', peer_list.length, 'peers');
+            receive_peer_list(conduit, peer_list);
         });
     }
 
@@ -1097,8 +1109,7 @@ function connect_to_discovery_server(conduit, group_netid) {
             return;
         }
 
-        const server = conduit.$discovery_server;
-        if (err.type === 'peer-unavailable' && server && ! server.peer.disconnected) {
+        if (err.type === 'peer-unavailable' && hosted_discovery_server(group_netid)) {
             // This node's discovery server is registered under the group ID, so the
             // signalling server reported an offer that expired before the registration.
             console.log('Ignored peer-unavailable error for an offer that preceded this node\'s discovery server');
@@ -1145,6 +1156,36 @@ function connect_to_discovery_server(conduit, group_netid) {
 }
 
 
+/* The discovery server for `group_netid` that this node hosts and that is registered
+   with the signalling server, or undefined. */
+function hosted_discovery_server(group_netid) {
+    const server = conduitNetwork.discovery_server_table[group_netid];
+    return (server && ! server.peer.disconnected) ? server : undefined;
+}
+
+
+/* Apply the list of the other nodes in the group, which the discovery server
+   sends to a node that registers. The conduit becomes "online". */
+function receive_peer_list(conduit, peer_list) {
+    conduitNetwork.log('Received peer list from discovery server:', peer_list);
+    // Connect to all peers that we don't already know about
+    for (const node_netid of peer_list) {
+        if (! conduit.$peer_dataconnection_table[node_netid]) {
+            connect_to_peer(conduit, node_netid);
+            // Enqueue join event for discovered peer
+            conduit.$event_queue.push({type: 'join', node_netid: node_netid});
+        }
+    }
+
+    // Change status when peer list arrives (even if empty)
+    conduit.$status = 'online';
+    if (conduit.$diagnostic.online_time === null) {
+        conduit.$diagnostic.online_time = performance.now();
+    }
+    conduitNetwork.log('Conduit status changed to online. Connected to', peer_list.length, 'peers');
+}
+
+
 /* Helper function to connect to a peer and set up message handling. */
 function connect_to_peer(conduit, node_netid) {
     let connection = conduit.$peer_dataconnection_table[node_netid];
@@ -1178,12 +1219,9 @@ function connect_to_peer(conduit, node_netid) {
     connection.on('close', makeCloseHandler(conduit, node_netid));
     connection.on('error', makeErrorHandler(conduit, node_netid));
 
-    connection.on('open', function() {
-        if (conduit.netid === node_netid) {
-            // Single conduit
-            conduit.$status = 'open';
-        }
-    });
+    if (conduit.$kind === 'node') {
+        connection.on('open', makeNodeOpenHandler(conduit));
+    }
 
     return connection;
 }
@@ -1207,8 +1245,14 @@ function launch_discovery_server(conduit, group_netid, callback) {
         void peerjs_id;
         reported = true;
 
-        // Store the discovery server state in the conduit to prevent garbage collection
-        conduit.$discovery_server = server;
+        if (conduit.$status === 'closed') {
+            // The conduit closed or the network reset while this server was registering.
+            // Release the group ID so that the next node to volunteer receives it.
+            server.peer.destroy();
+            return;
+        }
+
+        conduitNetwork.discovery_server_table[group_netid] = server;
         conduit.$diagnostic.takeover_result = 'created';
         conduitNetwork.log(`Successfully created discovery server for "<code>${group_netid}</code>"`);
         if (callback) { callback(true); }
@@ -1225,6 +1269,30 @@ function launch_discovery_server(conduit, group_netid, callback) {
             reported = true;
             conduit.$diagnostic.takeover_result = err.type;
             if (callback) { callback(false); }
+        }
+    });
+
+    server.peer.on('disconnected', function () {
+        if (conduitNetwork.discovery_server_table[group_netid] !== server) {
+            // This server never registered, or reset_conduits() is destroying it
+            return;
+        }
+
+        // The server lost the signalling server, which every new node needs to reach it.
+        // Stop hosting. Destroying the peer closes the connection of every remote client,
+        // and each of them then looks for the next discovery server.
+        conduitNetwork.log(`Discovery server for "<code>${group_netid}</code>" lost the signalling server`);
+        const registered_here = conduitNetwork.node_netid in server.client_table;
+        delete conduitNetwork.discovery_server_table[group_netid];
+        server.peer.destroy();
+
+        // A conduit on this node that registered directly has no connection to
+        // close, so start its search for the next discovery server here.
+        for (const conduitRef of conduitNetwork.open_conduits) {
+            const conduit = conduitRef.deref();
+            if (registered_here && conduit && conduit.netid === group_netid && conduit.$status !== 'closed') {
+                connect_to_discovery_server(conduit, group_netid);
+            }
         }
     });
 
@@ -1281,10 +1349,25 @@ function handle_network_reconnection() {
 }
 
 
+/* A node conduit has a single connection, and is "online" while that connection is open */
+function makeNodeOpenHandler(conduit) {
+    return function () {
+        if (conduit.$status === 'pending') {
+            conduit.$status = 'online';
+            conduit.$diagnostic.online_time = performance.now();
+        }
+    };
+}
+
+
 function makeErrorHandler(conduit, node_netid) {
     return function(err) {
         conduitNetwork.log('Peer connection error:', err, 'for peer:', node_netid);
         delete conduit.$peer_dataconnection_table[node_netid];
+        if (conduit.$kind === 'node') {
+            // A node conduit closes when its single connection fails
+            conduit.$status = 'closed';
+        }
     };
 }
 
@@ -1304,6 +1387,10 @@ function makeCloseHandler(conduit, node_netid) {
     return function() {
         delete conduit.$peer_dataconnection_table[node_netid];
         conduit.$event_queue.push({type: 'leave', node_netid: node_netid});
+        if (conduit.$kind === 'node') {
+            // A node conduit closes when the other node closes its single connection
+            conduit.$status = 'closed';
+        }
     };
 }
 

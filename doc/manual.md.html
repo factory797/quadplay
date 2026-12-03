@@ -4069,6 +4069,13 @@ When Claude Code will ask once for your quadplay folder after this installation.
   Run as `tools/export.py ...` on Linux and macOS, or `py tools/export.py ...` on Windows
   from the main quadplay directory. This script itself depends on `tools/quaddepend.py`.
 
+`decode_conduit_error`
+: Prints the values in a diagnostic code that a player reported from a game that shows
+  `get_conduit_diagnostic_code()`, one `name: value` line for each. The values are those of
+  `decode_conduit_diagnostic_code()` in the Conduit API. Run as
+  `tools/decode_conduit_error fXMAD Fqvtv wTJFv UJQfa qww7r` on Linux and macOS from the
+  main quadplay directory. Requires node.js on Linux.
+
 `project_linter.py`
 : Linter for quadplay projects.  Intended to help when finalling a project, it
 has a number of checks including:

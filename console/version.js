@@ -1,2 +1,2 @@
-const version = '2026.12.02.21';
-const engineHash = '64478706de945a8199d44d8c03015f60fb152b9e1560fb5c2aa98df77e9269c3';
+const version = '2026.12.03.03';
+const engineHash = 'e3a4a16c577c307fd88514f9ee466439cb8db553298b61ad908295715542a78c';

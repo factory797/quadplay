@@ -5029,7 +5029,8 @@ The functions in the conduit API are:
 : Unpack a string from `get_conduit_diagnostic_code()` into a table, for a developer to
   read with `debug_print()`. Ignores spaces in `code`. Returns `nil` if `code` was mistyped or came from
   an incompatible version of quadplay✜. A `_seconds` property at its maximum
-  means that the event did not happen. The properties of the table are:
+  means that the event did not happen. The command-line tool `tools/decode_conduit_error`
+  prints the same values. The properties of the table are:
 
   Property             | Value
   ---------------------|------------------------------------------------------------------------
@@ -5058,7 +5059,8 @@ The functions in the conduit API are:
 
 `conduit_send(conduit, message)`
 : Send this message, which can be any serializable message. If `conduit` is a group conduit,
-  every node in the group will receive the message.
+  every node in the group will receive the message. `conduit` can also be an array of conduits,
+  such as the conduits that a server received from `conduit_listen()`. The message is then sent on each of them.
 
 `conduit_iterate(conduit, message_handler, join_handler, leave_handler)`
 : Iterate through all incoming messages. For each, invokes `message_handler(message, node_netid, conduit)`.
@@ -5086,10 +5088,10 @@ The functions in the conduit API are:
   call this every frame to process new incoming connections that were initiated
   on the other side by `make_conduit()` with a node netid instead of a group netid.
 
-  The function `new_conduit_handler(conduit)` will be invoked for each incoming 
-  connection. You must retain these conduits to communicate on them and keep
-  them open. To reject a connection, ignore it to force it to time out, or call `conduit_close()`
-  to terminate it and free resources.
+  The function `new_conduit_handler(conduit)` will be invoked for each incoming
+  connection. `conduit.netid` is the netid of the node that connected. You must retain these conduits to communicate on them and keep
+  them open. To reject a connection, you must explicitly call `conduit_close()` on its conduit
+  to terminate it and free resources. A conduit that you ignore stays connected.
 
 If using the Conduit API, you likely also want to disable the built-in Host-Code
 network API by unchecking the corresponding option on your game's main

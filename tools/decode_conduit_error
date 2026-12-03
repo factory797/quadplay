@@ -1,0 +1,10 @@
+#!/bin/sh
+# Decodes a conduit diagnostic code from get_conduit_diagnostic_code() on macOS and Linux, and prints its values.
+# Usage: decode_conduit_error CODE. CODE is the groups of symbols that a game showed, quoted or as separate arguments.
+# Runs console/quadplay-conduit.js, which defines the code layout, and then the entry script on the vendored centroid.
+
+tools=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
+exec "$tools/vendor/centroid/centroid" \
+    "$tools/../console/quadplay-conduit.js" \
+    "$tools/decode_conduit_error.js" \
+    -- "$@"

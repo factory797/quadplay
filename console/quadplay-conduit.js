@@ -43,6 +43,12 @@ const conduitNetwork = {
     // True after init() has registered the page visibility listeners, which persist across reset_conduits()
     page_listener_registered: false,
 
+    // Result of test_nat_mapping(): 'untested', 'testing', 'independent', 'dependent', or 'unknown'.
+    // 'dependent' means that the NAT of this node maps one local socket to a different public
+    // address or port for each destination. Such a node fails to connect to many other nodes,
+    // so it volunteers as the discovery server later than other nodes.
+    mapping: 'untested',
+
     // Queue of functions to execute when the peer comes online
     // Usually contains only one function (from make_conduit calls during startup)
     work_queue: [],
@@ -83,7 +89,28 @@ const conduitNetwork = {
     // signalling server reports a missing peer only after its own 5 second message expiration,
     // so this timeout is the first signal that the discovery server may not exist.
     DISCOVERY_CONNECTION_TIMEOUT_SECONDS: 4,
-    
+
+    // Times that a discovery attempt whose ICE negotiation has started receives another
+    // DISCOVERY_CONNECTION_TIMEOUT_SECONDS before the node abandons it. ICE can stay in
+    // 'checking' for 30 seconds when the two NATs block each other, and also after the
+    // discovery server has moved to another node.
+    DISCOVERY_NEGOTIATION_MAX_EXTENSIONS: 1,
+
+    // Added to the volunteer delay of a node whose mapping is 'dependent' and of a conduit that
+    // handed off the discovery server, so that other nodes win the takeover. Larger than
+    // DISCOVERY_SERVER_TAKEOVER_MAX_DELAY_SECONDS so that the two delay ranges do not overlap.
+    DISCOVERY_SERVER_DEFERRED_DELAY_SECONDS: 2.0,
+
+    // A connection between two nodes of a group that is not open after this time counts as
+    // a link failure in the reachability report of the conduit. The connection stays, so a slow
+    // connection can still open. Larger than DISCOVERY_CONNECTION_TIMEOUT_SECONDS because a
+    // false failure moves the discovery server needlessly.
+    LINK_TIMEOUT_SECONDS: 6,
+
+    // STUN servers at different IP addresses for test_nat_mapping(), and the time limit of the test
+    MAPPING_TEST_STUN_URL_ARRAY: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'],
+    MAPPING_TEST_TIMEOUT_SECONDS: 3,
+
     // For handling signalling server disconnection of the peer.js peer. This is how frequently
     // network reconnects are attempted when kicked offline
     NETWORK_RECONNECT_DELAY_SECONDS: 0.25
@@ -125,6 +152,7 @@ conduitNetwork.init = function init(node_netid) {
     conduitNetwork.game_uuid = ' '  + ((gameURL.startsWith('quad://')) ? location.href : '') + gameURL;
     conduitNetwork.peer = new Peer(netid_to_peerid(node_netid));
     register_page_listeners();
+    test_nat_mapping();
     conduitNetwork.diagnostic.init_time = performance.now();
     conduitNetwork.diagnostic.open_time = null;
 
@@ -322,8 +350,20 @@ function create_conduit(netid) {
         // peer nodes maintained by the client.
         $peer_dataconnection_table: {},
 
+        // group: maps the netid of each other member to true. A member without an open
+        // connection in $peer_dataconnection_table receives messages through the discovery server.
+        $member_table: {},
+
         // Defined by connect_to_discovery_server to abstract the many cases where discovery fails
         $discovery_error_callback: null,
+
+        // True after this conduit handed off the discovery server on this node to another node.
+        // The conduit then volunteers late, and the discovery server never hands off to it.
+        $handed_off: false,
+
+        // True after this conduit accepted a handoff and before its discovery connection
+        // closes. The close means that the discovery server released the group ID.
+        $handoff_accepted: false,
 
         // History reported by get_conduit_diagnostic_code()
         $diagnostic: make_conduit_diagnostic()
@@ -334,11 +374,7 @@ function create_conduit(netid) {
     // If the network itself is offline, mask the conduit's status and just report
     // it as offline as well. This simplifies state management when restoring a connection.
     Object.defineProperty(conduit, 'status', {get() {
-        if (conduitNetwork.status === 'offline') {
-            return 'offline';
-        } else {
-            return conduit.$status;
-        }
+        return (conduitNetwork.status === 'offline') ? 'offline' : conduit.$status;
     }});
     
     // Seal the object after defining all properties
@@ -354,35 +390,18 @@ function create_conduit(netid) {
 /* Connects a conduit from make_conduit() to its group or node, now or when the
    signalling server connection opens. */
 function connect_conduit(conduit) {
-    const netid = conduit.netid;
-    let connectFunction;
-
-    // If this is a group connection, connect to the discovery server for this netid. It will have 
+    // Both functions put their work in the work queue while the signalling server is not online.
+    // If this is a group connection, connect to the discovery server for this netid. It will have
     // the peerjs ID that is the group's ID.
-    if (netid.startsWith('group_netid')) {        
-
-        connectFunction = function do_discovery_connect() {
-            connect_to_discovery_server(conduit, netid);
-        }
-
-    } else if (netid.startsWith("node_netid")) {
-
-        connectFunction = function do_single_connect() {
-            connect_to_peer(conduit, netid);
-
-            // Set up keepalive if needed
-            // TODO: Test whether PeerJS close handlers fire reliably when connections are abruptly closed.
-            // If not, implement periodic ping/pong keepalive mechanism for single conduits.
-        }
-
+    if (conduit.$kind === 'group') {
+        connect_to_discovery_server(conduit, conduit.netid);
+    } else if (conduit.netid.startsWith("node_netid")) {
+        // Set up keepalive if needed
+        // TODO: Test whether PeerJS close handlers fire reliably when connections are abruptly closed.
+        // If not, implement periodic ping/pong keepalive mechanism for single conduits.
+        connect_to_peer(conduit, conduit.netid);
     } else {
-        throw Error(`Illegal netid: "${netid}"`);
-    }
-
-    if (conduitNetwork.status === 'online') {
-        connectFunction();
-  } else if (conduitNetwork.status === 'pending' || conduitNetwork.status === 'offline') {
-        conduitNetwork.work_queue.push(connectFunction);
+        throw Error(`Illegal netid: "${conduit.netid}"`);
     }
 }
 
@@ -441,10 +460,14 @@ conduitNetwork.conduit_listen = function conduit_listen(new_conduit_handler) {
 conduitNetwork.conduit_send = function conduit_send(conduit, message) {
     const packet = serialize(message, quadplaySerializeTransform);
     for (const target of Array.isArray(conduit) ? conduit : [conduit]) {
-        // Send to everyone (which for a single connection is one element)
-        for (const dataconnection of Object.values(target.$peer_dataconnection_table)) {
-            if (dataconnection.open) {
-                dataconnection.send(packet);
+        if (target.$kind === 'group') {
+            send_to_group(target, packet);
+        } else {
+            // The single connection of a node conduit
+            for (const dataconnection of Object.values(target.$peer_dataconnection_table)) {
+                if (dataconnection.open) {
+                    dataconnection.send(packet);
+                }
             }
         }
     }
@@ -458,20 +481,13 @@ conduitNetwork.conduit_iterate = function conduit_iterate(conduit, message_handl
     // Process all events in order to preserve sequence
     while (conduit.$event_queue.length > 0) {
         const event = conduit.$event_queue.shift();
-        
-        switch (event.type) {
-        case 'join':
-            if (join_handler) { join_handler(event.node_netid, conduit); }
-            break;
-        case 'message':
+
+        if (event.type === 'message') {
             if (message_handler) { message_handler(event.data, (conduit.$kind === 'node') ? conduit.netid : event.node_netid, conduit); }
-            break;
-        case 'leave':
-            if (leave_handler) { leave_handler(event.node_netid, conduit); }
-            break;
-        default:
-            console.error('conduit_iterate: Unknown event type:', event.type);
-            break;
+        } else {
+            // 'join' or 'leave'
+            const handler = (event.type === 'join') ? join_handler : leave_handler;
+            if (handler) { handler(event.node_netid, conduit); }
         }
     }
 }
@@ -481,18 +497,15 @@ conduitNetwork.conduit_close = function conduit_close(conduit) {
     conduit.$status = 'closed';
     
     if (conduit.$kind === 'group') {
-        // For group conduits, add all connected peers to leave queue and close connections
-        for (const peer_netid in conduit.$peer_dataconnection_table) {
-            const dataconnection = conduit.$peer_dataconnection_table[peer_netid];
-            if (dataconnection) {
-                // Add to leave queue
-                conduit.$event_queue.push({type: 'leave', node_netid: peer_netid});
-                
-                // Close the PeerJS connection if not already closed
-                if (dataconnection.open) {
-                    dataconnection.close();
-                }
-            }
+        // For group conduits, add all members to leave queue and close connections
+        for (const peer_netid in conduit.$member_table) {
+            conduit.$event_queue.push({type: 'leave', node_netid: peer_netid});
+        }
+        conduit.$member_table = {};
+
+        for (const dataconnection of Object.values(conduit.$peer_dataconnection_table)) {
+            // Close the PeerJS connection, including one that is still connecting
+            dataconnection.close();
         }
 
         conduit.$peer_dataconnection_table = {};
@@ -508,19 +521,17 @@ conduitNetwork.conduit_close = function conduit_close(conduit) {
         const server = conduitNetwork.discovery_server_table[conduit.netid];
         if (server) {
             delete server.client_table[conduitNetwork.node_netid];
+            announce_membership(server, 'leave', conduitNetwork.node_netid);
         }
         
     } else if (conduit.$kind === 'node') {
         // For single conduits, add all connected peers to leave queue and close connections
         for (const peer_netid in conduit.$peer_dataconnection_table) {
-            const dataconnection = conduit.$peer_dataconnection_table[peer_netid];
-            if (dataconnection) {
-                // Add to leave queue
-                conduit.$event_queue.push({type: 'leave', node_netid: peer_netid});
+            // Add to leave queue
+            conduit.$event_queue.push({type: 'leave', node_netid: peer_netid});
 
-                // Close the PeerJS connection, including one that is still connecting
-                dataconnection.close();
-            }
+            // Close the PeerJS connection, including one that is still connecting
+            conduit.$peer_dataconnection_table[peer_netid].close();
         }
 
         // Clear the peer table
@@ -530,9 +541,9 @@ conduitNetwork.conduit_close = function conduit_close(conduit) {
         
     // Remove this conduit's WeakRef from the set
     for (const conduitRef of conduitNetwork.open_conduits) {
+        // A Set allows deletion of the current element during iteration
         if (conduitRef.deref() === conduit) {
             conduitNetwork.open_conduits.delete(conduitRef);
-            break;
         }
     }
 }
@@ -565,13 +576,9 @@ conduitNetwork.reset_conduits = function reset_conduits(preserve_id) {
     // Clear pending discovery connections
     conduitNetwork.pending_discovery_connections = {};
 
-    // Stop hosting discovery servers. The table empties first so that the
-    // 'disconnected' handler of each server ignores its own destruction.
-    const discovery_server_array = Object.values(conduitNetwork.discovery_server_table);
-    conduitNetwork.discovery_server_table = {};
-    for (const server of discovery_server_array) {
-        server.peer.destroy();
-    }
+    // Stop hosting discovery servers. The conduits are closed, so no conduit on this
+    // node starts a new discovery attempt.
+    release_all_discovery_servers();
 
     // Close the main peer connection if it exists
     if (conduitNetwork.peer) {
@@ -588,300 +595,23 @@ conduitNetwork.reset_conduits = function reset_conduits(preserve_id) {
 }
 
 
-/* Returns a short text code that packs the connection state and history of this
-   node and of `conduit`, which may be nil. A player reports the code and
-   decode_conduit_diagnostic_code() unpacks it. The code is groups of
-   DIAGNOSTIC_GROUP_LENGTH symbols separated by spaces, and its last symbol is a
-   check symbol. */
-conduitNetwork.get_conduit_diagnostic_code = function get_conduit_diagnostic_code(conduit) {
-    const network = conduitNetwork.diagnostic;
-
-    // A nil conduit and a conduit from conduit_listen() have no discovery history
-    const diagnostic = (conduit && conduit.$diagnostic) ? conduit.$diagnostic : make_conduit_diagnostic();
-
-    // Sampled after make_conduit_diagnostic() so that no elapsed time is negative
-    const now = performance.now();
-    const dataconnection_array = conduit ? Object.values(conduit.$peer_dataconnection_table) : [];
-
-    /* Whole seconds from `start` to `end`. Null `start` is zero elapsed time, and
-       null `end` is `unreached`. */
-    function seconds(start, end, unreached) {
-        return (start === null) ? 0 : (end === null) ? unreached : Math.floor((end - start) / 1000);
-    }
-
-    const packed = diagnostic_pack({
-        layout: DIAGNOSTIC_LAYOUT,
-        network_status: conduitNetwork.status,
-        conduit_status: conduit ? conduit.status : 'none',
-        peer_error: network.error_type || 'none',
-        discovery_error: diagnostic.discovery_error,
-        discovery_attempts: diagnostic.discovery_attempts,
-        discovery_timeouts: diagnostic.discovery_timeouts,
-        takeover_attempts: diagnostic.takeover_attempts,
-        takeover_result: diagnostic.takeover_result,
-        discovery_server: !! (conduit && conduitNetwork.discovery_server_table[conduit.netid]),
-        ice_state: diagnostic.ice_state,
-        ice_host: diagnostic.ice_host,
-        ice_srflx: diagnostic.ice_srflx,
-        ice_relay: diagnostic.ice_relay,
-        public_address: diagnostic.public_address,
-        signalling_seconds: seconds(network.init_time, network.open_time, Infinity),
-        online_seconds: seconds(diagnostic.create_time, diagnostic.online_time, Infinity),
-        elapsed_seconds: seconds(conduit ? diagnostic.create_time : null, now, Infinity),
-        peer_count: dataconnection_array.length,
-        open_peer_count: dataconnection_array.filter(function (dataconnection) { return dataconnection.open; }).length,
-        browser: browserName,
-        mobile: !! isMobile,
-        quadplay_version: version,
-        // The IDE and the loader treat a game without a version as version 0
-        game_version: '' + (gameSource.json.version || 0)
-    });
-
-    // Least-significant symbol first, then the check symbol
-    let symbols = '';
-    for (let n = packed; n > 0n; n /= DIAGNOSTIC_BASE) {
-        symbols += DIAGNOSTIC_ALPHABET[Number(n % DIAGNOSTIC_BASE)];
-    }
-    symbols += DIAGNOSTIC_ALPHABET[Number(packed % DIAGNOSTIC_CHECK_MODULUS)];
-
-    return symbols.match(new RegExp('.{1,' + DIAGNOSTIC_GROUP_LENGTH + '}', 'g')).join(' ');
-}
-
-
-/* Returns a table of the values packed by get_conduit_diagnostic_code(), or nil
-   when `code` is not a code, fails its check symbol, or has an unknown layout.
-   Ignores whitespace in `code`. */
-conduitNetwork.decode_conduit_diagnostic_code = function decode_conduit_diagnostic_code(code) {
-    if (typeof code !== 'string') {
-        return undefined;
-    }
-
-    const symbols = code.replace(/\s/g, '');
-    if (symbols.length < 2) {
-        return undefined;
-    }
-
-    let packed = 0n;
-    for (let i = symbols.length - 2; i >= 0; --i) {
-        const digit = DIAGNOSTIC_ALPHABET.indexOf(symbols[i]);
-        if (digit === -1) {
-            return undefined;
-        }
-        packed = packed * DIAGNOSTIC_BASE + BigInt(digit);
-    }
-
-    if (symbols[symbols.length - 1] !== DIAGNOSTIC_ALPHABET[Number(packed % DIAGNOSTIC_CHECK_MODULUS)]) {
-        return undefined;
-    }
-
-    const field = diagnostic_unpack(packed);
-    return (field.layout === DIAGNOSTIC_LAYOUT) ? field : undefined;
-}
-
-
-
 
 function netid_to_peerid(netid) {
     // Create a valid PeerJS ID using base64 encoding for reversibility
     // PeerJS IDs can contain alphanumeric characters, hyphens, and underscores
-    const combined = netid + conduitNetwork.game_uuid;
-    
     // Use base64 encoding and make it PeerJS-safe
-    const encoded = btoa(combined)
+    const encoded = btoa(netid + conduitNetwork.game_uuid)
         .replace(/\+/g, '-')    // Replace + with -
         .replace(/\//g, '_')    // Replace / with _
         .replace(/=/g, '');     // Remove padding =
-    
+
     // Ensure it starts with a letter (prepend 'q' if it starts with a number)
-    const validId = /^[a-zA-Z]/.test(encoded) ? encoded : 'q' + encoded;
-    
-    return validId;
+    return /^[a-zA-Z]/.test(encoded) ? encoded : 'q' + encoded;
 }
 
 // =============================================================================
 // Helper functions not in the public API
 // =============================================================================
-
-// The diagnostic code layout that this file packs. Increment it with every change
-// to DIAGNOSTIC_FIELD_ARRAY or to the packing of a field.
-const DIAGNOSTIC_LAYOUT = 1;
-
-// Base58: digits and letters without I, O, l, and o, which read as other symbols
-const DIAGNOSTIC_ALPHABET = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz';
-const DIAGNOSTIC_BASE = BigInt(DIAGNOSTIC_ALPHABET.length);
-
-// The check symbol is the packed value modulo the largest prime below the base. It
-// detects one changed symbol, and two exchanged adjacent symbols of the packed value,
-// unless the values of the two symbols differ by exactly the modulus.
-const DIAGNOSTIC_CHECK_MODULUS = 53n;
-
-const DIAGNOSTIC_GROUP_LENGTH = 5;
-
-// A game version packs one base-13 digit per character: the index here plus one,
-// so that no digit is zero. '?' is every character that is not a digit or a period.
-const DIAGNOSTIC_VERSION_ALPHABET = '.0123456789?';
-const DIAGNOSTIC_VERSION_BASE = BigInt(DIAGNOSTIC_VERSION_ALPHABET.length + 1);
-const DIAGNOSTIC_VERSION_MAX_LENGTH = 12;
-
-const DIAGNOSTIC_BOOLEAN = Object.freeze([false, true]);
-
-/* The fixed-width fields of a diagnostic code, least-significant first. The game
-   version follows them in the remaining high bits.
-
-   - `values`: the field packs the index of its value in this array. A value that
-     is not in the array packs as 'other'.
-   - `pack` and `unpack`: convert the value to and from a non-negative integer.
-   - Otherwise the field is a non-negative integer that saturates at its maximum.
-
-   The saturated value of a `_seconds` field also means that the event did not occur. */
-const DIAGNOSTIC_FIELD_ARRAY = Object.freeze([
-    {name: 'layout', bits: 4},
-
-    // conduitNetwork.status
-    {name: 'network_status', bits: 2, values: ['uninitialized', 'pending', 'online', 'offline']},
-
-    // conduit.status, or 'none' for a nil conduit
-    {name: 'conduit_status', bits: 3, values: ['none', 'pending', 'online', 'offline', 'closed']},
-
-    // Type of the most recent peer.js error on this node's peer since the page loaded
-    {name: 'peer_error', bits: 4, values: ['none', 'browser-incompatible', 'disconnected', 'invalid-id', 'invalid-key', 'network', 'peer-unavailable', 'ssl-unavailable', 'server-error', 'socket-error', 'socket-closed', 'unavailable-id', 'webrtc', 'other']},
-
-    // Type of the most recent error that ended an attempt to connect to the discovery server
-    {name: 'discovery_error', bits: 3, values: ['none', 'peer-unavailable', 'negotiation-failed', 'connection-closed', 'other']},
-
-    // Attempts to connect to the discovery server, and how many of them timed out
-    {name: 'discovery_attempts', bits: 4},
-    {name: 'discovery_timeouts', bits: 3},
-
-    // Times this node volunteered as the discovery server, and the most recent result
-    {name: 'takeover_attempts', bits: 3},
-    {name: 'takeover_result', bits: 3, values: ['none', 'created', 'unavailable-id', 'network', 'other', 'hidden']},
-
-    // True when this node is the discovery server
-    {name: 'discovery_server', bits: 1, values: DIAGNOSTIC_BOOLEAN},
-
-    // RTCPeerConnection.iceConnectionState of the most recent discovery attempt
-    {name: 'ice_state', bits: 3, values: ['none', 'new', 'checking', 'connected', 'completed', 'disconnected', 'failed', 'closed']},
-
-    // ICE candidate types that this node gathered for its discovery attempts
-    {name: 'ice_host', bits: 1, values: DIAGNOSTIC_BOOLEAN},
-    {name: 'ice_srflx', bits: 1, values: DIAGNOSTIC_BOOLEAN},
-    {name: 'ice_relay', bits: 1, values: DIAGNOSTIC_BOOLEAN},
-
-    // Public IPv4 address of this node from its server reflexive candidate, or '' when it gathered none
-    {name: 'public_address', bits: 32,
-     pack: function (address) {
-         const part = address.split('.').map(Number);
-         return (address === '') ? 0 : ((part[0] * 256 + part[1]) * 256 + part[2]) * 256 + part[3];
-     },
-     unpack: function (n) {
-         return (n === 0) ? '' : [Math.floor(n / 16777216), Math.floor(n / 65536) % 256, Math.floor(n / 256) % 256, n % 256].join('.');
-     }},
-
-    // From conduitNetwork.init() to the signalling server connection
-    {name: 'signalling_seconds', bits: 4},
-
-    // From make_conduit() to the conduit status "online", and to this code
-    {name: 'online_seconds', bits: 6},
-    {name: 'elapsed_seconds', bits: 6},
-
-    // Nodes in the conduit's peer table, and how many of their connections are open
-    {name: 'peer_count', bits: 6},
-    {name: 'open_peer_count', bits: 6},
-
-    // `browserName` and `isMobile` from quadplay.html
-    {name: 'browser', bits: 3, values: ['Browser', 'Chrome', 'Firefox', 'Safari', 'Edge']},
-    {name: 'mobile', bits: 1, values: DIAGNOSTIC_BOOLEAN},
-
-    // 'yyyy.mm.dd.hh' as the index of its hour in the mixed radix (year - 2026, month - 1,
-    // day - 1, hour) with bases (74, 12, 31, 24). The years 2026 through 2099 are
-    // 74 * 12 * 31 * 24 = 660,672 hours, which 20 bits index.
-    {name: 'quadplay_version', bits: 20,
-     pack: function (text) {
-         const part = text.split('.').map(Number);
-         return (((part[0] - 2026) * 12 + part[1] - 1) * 31 + part[2] - 1) * 24 + part[3];
-     },
-     unpack: function (n) {
-         const pad = function (x) { return ('' + x).padStart(2, '0'); };
-         return (2026 + Math.floor(n / (12 * 31 * 24))) + '.' + pad(Math.floor(n / (31 * 24)) % 12 + 1) + '.' + pad(Math.floor(n / 24) % 31 + 1) + '.' + pad(n % 24);
-     }}
-]);
-
-
-/* The per-conduit history that get_conduit_diagnostic_code() reports. The names
-   match DIAGNOSTIC_FIELD_ARRAY. `create_time` and `online_time` are
-   performance.now() values. */
-function make_conduit_diagnostic() {
-    return {
-        create_time: performance.now(),
-        online_time: null,
-        discovery_error: 'none',
-        discovery_attempts: 0,
-        discovery_timeouts: 0,
-        takeover_attempts: 0,
-        takeover_result: 'none',
-        ice_state: 'none',
-        ice_host: false,
-        ice_srflx: false,
-        ice_relay: false,
-        public_address: ''
-    };
-}
-
-
-/* Packs a table of DIAGNOSTIC_FIELD_ARRAY values and `game_version` into a BigInt */
-function diagnostic_pack(field) {
-    let packed = 0n;
-    let shift = 0n;
-
-    for (const entry of DIAGNOSTIC_FIELD_ARRAY) {
-        const value = field[entry.name];
-        let n;
-        if (entry.pack) {
-            n = entry.pack(value);
-        } else if (entry.values) {
-            const index = entry.values.indexOf(value);
-            n = (index !== -1) ? index : entry.values.indexOf('other');
-            if (n === -1) {
-                throw new Error('Illegal value ' + value + ' for conduit diagnostic field ' + entry.name);
-            }
-        } else {
-            n = Math.min(value, 2 ** entry.bits - 1);
-        }
-
-        packed |= BigInt(n) << shift;
-        shift += BigInt(entry.bits);
-    }
-
-    // First character in the least-significant digit
-    let version = 0n;
-    for (let i = Math.min(field.game_version.length, DIAGNOSTIC_VERSION_MAX_LENGTH) - 1; i >= 0; --i) {
-        const index = DIAGNOSTIC_VERSION_ALPHABET.indexOf(field.game_version[i]);
-        version = version * DIAGNOSTIC_VERSION_BASE + BigInt(((index !== -1) ? index : DIAGNOSTIC_VERSION_ALPHABET.indexOf('?')) + 1);
-    }
-
-    return packed | (version << shift);
-}
-
-
-/* Inverse of diagnostic_pack() */
-function diagnostic_unpack(packed) {
-    const field = {};
-    let rest = packed;
-
-    for (const entry of DIAGNOSTIC_FIELD_ARRAY) {
-        const n = Number(BigInt.asUintN(entry.bits, rest));
-        rest >>= BigInt(entry.bits);
-        field[entry.name] = entry.unpack ? entry.unpack(n) : entry.values ? entry.values[n] : n;
-    }
-
-    field.game_version = '';
-    for (; rest > 0n; rest /= DIAGNOSTIC_VERSION_BASE) {
-        field.game_version += DIAGNOSTIC_VERSION_ALPHABET[Number(rest % DIAGNOSTIC_VERSION_BASE) - 1];
-    }
-
-    return field;
-}
 
 
 /* Register an incoming peer connection and set up its handlers */
@@ -890,7 +620,6 @@ function register_incoming_connection(peerjs_dataconnection) {
     const from_netid = peerid_to_netid(peer_id);
     
     // Find the single conduit that should handle this connection using metadata
-    let target_conduit = null;
     const metadata = peerjs_dataconnection.metadata;
     const conduit_netid = metadata ? metadata.conduit_netid : undefined;
     
@@ -903,36 +632,209 @@ function register_incoming_connection(peerjs_dataconnection) {
     if (conduit_netid === conduitNetwork.node_netid) {
         // The conduit receives events from now, and conduit_listen() delivers it to the game
         const conduit = create_conduit(from_netid);
-        conduit.$peer_dataconnection_table[from_netid] = peerjs_dataconnection;
-        peerjs_dataconnection.on('data', makeMessageHandler(conduit, from_netid));
-        peerjs_dataconnection.on('close', makeCloseHandler(conduit, from_netid));
-        peerjs_dataconnection.on('error', makeErrorHandler(conduit, from_netid));
-        peerjs_dataconnection.on('open', makeNodeOpenHandler(conduit));
+        register_node_link(conduit, from_netid, peerjs_dataconnection);
         conduitNetwork.listen_queue.push(conduit);
         return;
     }
-    
-    // Find the conduit with matching netid (for group conduits)
-    for (const conduitRef of conduitNetwork.open_conduits) {
-        const conduit = conduitRef.deref();
-        if (conduit && conduit.netid === conduit_netid) {
-            target_conduit = conduit;
-            break;
-        }
-    }
-    
+
+    const target_conduit = find_group_conduit(conduit_netid);
     if (! target_conduit) {
         conduitNetwork.log('No conduit found for netid:', conduit_netid, 'from peer:', peer_id);
         return;
     }
     
     console.assert(! target_conduit.$peer_dataconnection_table[from_netid]);
-    target_conduit.$event_queue.push({type: 'join', node_netid: from_netid});
-    
-    target_conduit.$peer_dataconnection_table[from_netid] = peerjs_dataconnection;
-    peerjs_dataconnection.on('data', makeMessageHandler(target_conduit, from_netid));
-    peerjs_dataconnection.on('close', makeCloseHandler(target_conduit, from_netid));
-    peerjs_dataconnection.on('error', makeErrorHandler(target_conduit, from_netid));
+    register_group_link(target_conduit, from_netid, peerjs_dataconnection);
+}
+
+
+/* Adds `node_netid` to the members of the group conduit `conduit`, with a 'join' event */
+function add_member(conduit, node_netid) {
+    if (conduit.$status !== 'closed' && ! conduit.$member_table[node_netid]) {
+        conduit.$member_table[node_netid] = true;
+        conduit.$event_queue.push({type: 'join', node_netid: node_netid});
+    }
+}
+
+
+/* Removes `node_netid` from the members of the group conduit `conduit`, with a 'leave' event */
+function remove_member(conduit, node_netid) {
+    if (conduit.$status !== 'closed' && conduit.$member_table[node_netid]) {
+        delete conduit.$member_table[node_netid];
+        conduit.$event_queue.push({type: 'leave', node_netid: node_netid});
+    }
+}
+
+
+/* Registers a direct connection between the group conduit `conduit` and the member `node_netid`.
+   A node that leaves the group closes its open connections, so the close of a connection that
+   had opened removes the member. A connection that fails before it opens removes only the
+   connection, and the member then receives messages through the discovery server. */
+function register_group_link(conduit, node_netid, dataconnection) {
+    conduit.$peer_dataconnection_table[node_netid] = dataconnection;
+    add_member(conduit, node_netid);
+
+    // A server 'leave' can remove the member while this connection negotiates, so 'open' adds it again
+    let opened = false;
+    dataconnection.on('open', function () {
+        opened = true;
+        add_member(conduit, node_netid);
+    });
+    dataconnection.on('data', makeMessageHandler(conduit, node_netid));
+
+    function removeLink() {
+        if (conduit.$peer_dataconnection_table[node_netid] !== dataconnection) {
+            // A newer connection to the same member replaced this one
+            return;
+        }
+        delete conduit.$peer_dataconnection_table[node_netid];
+        if (opened) {
+            remove_member(conduit, node_netid);
+        }
+    }
+
+    dataconnection.on('close', removeLink);
+    dataconnection.on('error', function (err) {
+        conduitNetwork.log('Peer connection error:', err, 'for peer:', node_netid);
+        removeLink();
+    });
+    watch_link(conduit, dataconnection);
+}
+
+
+/* Sends the serialized `packet` to every member of the group conduit `conduit`: on the open
+   direct connection to the member, or through the discovery server. */
+function send_to_group(conduit, packet) {
+    const relay_netid_array = [];
+    for (const node_netid of Object.keys(conduit.$member_table)) {
+        const dataconnection = conduit.$peer_dataconnection_table[node_netid];
+        if (dataconnection && dataconnection.open) {
+            dataconnection.send(packet);
+        } else {
+            relay_netid_array.push(node_netid);
+        }
+    }
+
+    if (relay_netid_array.length === 0) {
+        return;
+    }
+
+    const server = hosted_discovery_server(conduit.netid);
+    const discovery_dataconnection = conduit.$discovery_dataconnection;
+    if (server) {
+        deliver_relay(server, conduit.netid, conduitNetwork.node_netid, relay_netid_array, packet);
+    } else if (discovery_dataconnection && discovery_dataconnection.open) {
+        discovery_dataconnection.send({type: 'relay', to: relay_netid_array, packet: packet});
+    } else {
+        // The discovery server is moving or reconnecting, so the relay has no path
+        conduitNetwork.log('Dropped a relayed message because the conduit has no discovery server connection');
+    }
+}
+
+
+/* Delivers a message from `from_netid` that the discovery server `server` relays to each
+   registered node in `to_netid_array`. The conduit on this node receives it locally. */
+function deliver_relay(server, group_netid, from_netid, to_netid_array, packet) {
+    for (const node_netid of to_netid_array) {
+        if (node_netid === conduitNetwork.node_netid) {
+            const conduit = find_group_conduit(group_netid);
+            if (conduit) {
+                receive_relayed(conduit, from_netid, packet);
+            }
+        } else {
+            const connection = server.client_table[node_netid];
+            if (connection && connection.open) {
+                connection.send({type: 'relay', from: from_netid, packet: packet});
+            }
+        }
+    }
+}
+
+
+/* Queues a message that the discovery server relayed from the member `from_netid` to the
+   open conduit `conduit` */
+function receive_relayed(conduit, from_netid, packet) {
+    add_member(conduit, from_netid);
+    makeMessageHandler(conduit, from_netid)(packet);
+}
+
+
+/* Sends `{type, node_netid}` ('join' or 'leave') to every registered node of the discovery
+   server `server` other than `node_netid`, and applies it to the conduit on this node. Only a
+   registered server announces. release_discovery_server() unregisters the server before it
+   destroys it, so members keep each other during a handoff. */
+function announce_membership(server, type, node_netid) {
+    if (hosted_discovery_server(server.group_netid) !== server) {
+        return;
+    }
+
+    for (const client_netid of Object.keys(server.client_table)) {
+        const connection = server.client_table[client_netid];
+        if (client_netid !== node_netid && connection && connection.open) {
+            connection.send({type: type, node_netid: node_netid});
+        }
+    }
+
+    const conduit = find_group_conduit(server.group_netid);
+    if (conduit && node_netid !== conduitNetwork.node_netid) {
+        receive_membership(conduit, type, node_netid);
+    }
+}
+
+
+/* Applies a 'join' or 'leave' announcement from the discovery server to `conduit`. A member
+   with an open direct connection stays until that connection closes. */
+function receive_membership(conduit, type, node_netid) {
+    ((type === 'join') ? add_member : remove_unlinked_member)(conduit, node_netid);
+}
+
+
+/* Removes the member `node_netid` from `conduit` when no direct connection to it is open.
+   A member with an open direct connection stays until that connection closes. */
+function remove_unlinked_member(conduit, node_netid) {
+    const dataconnection = conduit.$peer_dataconnection_table[node_netid];
+    if (! (dataconnection && dataconnection.open)) {
+        remove_member(conduit, node_netid);
+    }
+}
+
+
+/* The netids registered with the discovery server `server` other than `node_netid` */
+function other_client_list(server, node_netid) {
+    return Object.keys(server.client_table).filter(function (client_netid) { return client_netid !== node_netid; });
+}
+
+
+/* Calls `on_failure()` once if `dataconnection` fails or is not open after
+   `timeout_seconds`. The connection stays, so a slow connection can still open. */
+function watch_connection(dataconnection, timeout_seconds, on_failure) {
+    let reported = false;
+
+    function report() {
+        if (! reported && ! dataconnection.open) {
+            reported = true;
+            on_failure();
+        }
+    }
+
+    const timeoutId = setTimeout(report, timeout_seconds * 1000);
+    dataconnection.on('open', function () { clearTimeout(timeoutId); });
+    dataconnection.on('error', report);
+}
+
+
+/* Counts a connection of a group conduit to another node that does not open as a
+   link failure, and reports the new count to the discovery server. */
+function watch_link(conduit, dataconnection) {
+    watch_connection(dataconnection, conduitNetwork.LINK_TIMEOUT_SECONDS, function () {
+        // peer.js removes the peerConnection when either node closes the connection. A node
+        // that left during negotiation is no evidence of a failure. A failed negotiation
+        // reports its error before that removal, so it counts.
+        if (conduit.$status !== 'closed' && dataconnection.peerConnection) {
+            ++conduit.$diagnostic.link_failures;
+            report_reachability(conduit);
+        }
+    });
 }
 
 
@@ -961,12 +863,11 @@ function connect_to_discovery_server(conduit, group_netid) {
         // remote client does, without a connection: it receives the list of the
         // other clients, and then joins the table that later clients receive.
         conduitNetwork.log('Registered with the discovery server on this node');
-        const peer_list = Object.keys(hosted_server.client_table).filter(function (node_netid) {
-            return node_netid !== conduitNetwork.node_netid;
-        });
+        const peer_list = other_client_list(hosted_server, conduitNetwork.node_netid);
 
         // The other clients map to their connections. This node has no connection to itself.
         hosted_server.client_table[conduitNetwork.node_netid] = null;
+        announce_membership(hosted_server, 'join', conduitNetwork.node_netid);
         receive_peer_list(conduit, peer_list);
         return;
     }
@@ -1004,16 +905,15 @@ function connect_to_discovery_server(conduit, group_netid) {
 
         // RFC 5245 candidate-attribute:
         // foundation component transport priority address port "typ" type ...
+        // address is part[4] and type is part[7]
         const part = event.candidate.candidate.split(' ');
-        const address = part[4];
-        const type = part[7];
-        if (type === 'host' || type === 'srflx' || type === 'relay') {
-            diagnostic['ice_' + type] = true;
+        if (part[7] === 'host' || part[7] === 'srflx' || part[7] === 'relay') {
+            diagnostic['ice_' + part[7]] = true;
         }
 
         // The server reflexive address is this node's public address. Record IPv4 only.
-        if (type === 'srflx' && address.indexOf(':') === -1) {
-            diagnostic.public_address = address;
+        if (part[7] === 'srflx' && part[4].indexOf(':') === -1) {
+            diagnostic.public_address = part[4];
         }
     }
 
@@ -1049,7 +949,9 @@ function connect_to_discovery_server(conduit, group_netid) {
         // Wait a random amount of time before volunteering, since
         // every node in the network is going to try to reconnect and then set up
         // its own server when that fails. This reduces the contention for the takeover.
-        Math.random() * conduitNetwork.DISCOVERY_SERVER_TAKEOVER_MAX_DELAY_SECONDS * 1000);
+        // A node that is a poor discovery server waits longer, so that other nodes win.
+        (Math.random() * conduitNetwork.DISCOVERY_SERVER_TAKEOVER_MAX_DELAY_SECONDS +
+         ((conduitNetwork.mapping === 'dependent' || conduit.$handed_off) ? conduitNetwork.DISCOVERY_SERVER_DEFERRED_DELAY_SECONDS : 0)) * 1000);
     }
 
     /* Re-attempt to connect to the discovery server, which may be on this node now */
@@ -1078,19 +980,22 @@ function connect_to_discovery_server(conduit, group_netid) {
             // peer.js removes dataconnection.peerConnection when the remote peer leaves
             const negotiating = dataconnection.peerConnection && (peerConnection.iceConnectionState !== 'new');
 
-            if (created || ! negotiating) {
-                // This node is now the discovery server, or the existing discovery
-                // server has not answered the offer. Send a new offer.
+            if (created || ! negotiating || extension_count >= conduitNetwork.DISCOVERY_NEGOTIATION_MAX_EXTENSIONS) {
+                // This node is now the discovery server, the existing discovery server has
+                // not answered the offer, or negotiation has not finished in the extended time.
+                // Send a new offer.
                 abandonAttempt();
                 reconnect();
             } else {
                 // A discovery server exists and negotiation with it is in progress
+                ++extension_count;
                 timeoutId = setTimeout(discoveryTimeout, conduitNetwork.DISCOVERY_CONNECTION_TIMEOUT_SECONDS * 1000);
             }
         });
     }
 
     let timeoutId = setTimeout(discoveryTimeout, conduitNetwork.DISCOVERY_CONNECTION_TIMEOUT_SECONDS * 1000);
+    let extension_count = 0;
 
     // Success handler
     function onOpen() {
@@ -1100,10 +1005,10 @@ function connect_to_discovery_server(conduit, group_netid) {
         // Remove from pending table since connection succeeded
         delete conduitNetwork.pending_discovery_connections[discovery_server_peerjs_id];
 
-        // Set up the data handler to receive peer list
-        dataconnection.on('data', function (peer_list) {
-            receive_peer_list(conduit, peer_list);
+        dataconnection.on('data', function (message) {
+            receive_discovery_message(conduit, dataconnection, message);
         });
+        report_reachability(conduit);
     }
 
     function onError(err) {
@@ -1147,6 +1052,20 @@ function connect_to_discovery_server(conduit, group_netid) {
         conduitNetwork.log('Discovery server connection closed');
         conduit.$discovery_dataconnection = null;
 
+        if (conduit.$handoff_accepted) {
+            // The discovery server released the group ID for this node. Volunteer
+            // without the random delay, and then register with the result.
+            conduit.$handoff_accepted = false;
+            ++diagnostic.takeover_attempts;
+            launch_discovery_server(conduit, group_netid, function (created) {
+                if (created) {
+                    diagnostic.handoff = 'received';
+                }
+                connect_to_discovery_server(conduit, group_netid);
+            });
+            return;
+        }
+
         // Try to reconnect to the discovery server, without a join packet
         connect_to_discovery_server(conduit, group_netid);
     }
@@ -1173,11 +1092,9 @@ function release_discovery_server(group_netid) {
 
     // A conduit on this node that registered directly has no connection to
     // close, so start its search for the next discovery server here.
-    for (const conduitRef of conduitNetwork.open_conduits) {
-        const conduit = conduitRef.deref();
-        if (registered_here && conduit && conduit.netid === group_netid && conduit.$status !== 'closed') {
-            connect_to_discovery_server(conduit, group_netid);
-        }
+    const conduit = find_group_conduit(group_netid);
+    if (registered_here && conduit) {
+        connect_to_discovery_server(conduit, group_netid);
     }
 }
 
@@ -1193,19 +1110,100 @@ function register_page_listeners() {
     }
     conduitNetwork.page_listener_registered = true;
 
-    function releaseAll() {
-        for (const group_netid of Object.keys(conduitNetwork.discovery_server_table)) {
-            conduitNetwork.log(`Released discovery server for "<code>${group_netid}</code>" because the page is hidden`);
-            release_discovery_server(group_netid);
-        }
-    }
-
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'hidden') {
-            releaseAll();
+            release_all_discovery_servers();
+        }
+
+        // The discovery server never hands off to a hidden page
+        report_all_reachability();
+    });
+    window.addEventListener('pagehide', release_all_discovery_servers);
+}
+
+
+/* Releases every discovery server that this node hosts */
+function release_all_discovery_servers() {
+    for (const group_netid of Object.keys(conduitNetwork.discovery_server_table)) {
+        conduitNetwork.log(`Released discovery server for "<code>${group_netid}</code>"`);
+        release_discovery_server(group_netid);
+    }
+}
+
+
+/* Sets conduitNetwork.mapping. One RTCPeerConnection gathers server reflexive candidates
+   from the two STUN servers in MAPPING_TEST_STUN_URL_ARRAY, which have different IP
+   addresses. The browser sends both STUN requests from the same local socket, so two
+   different public address and port pairs for one local socket mean that the NAT maps
+   by destination: 'dependent'. One pair is 'independent'. No server reflexive candidate,
+   one pair at the time limit, or two pairs that may come from two hidden local sockets, is
+   'unknown'. The test measures the mapping of the NAT only. A NAT that filters incoming
+   packets by source also blocks some connections. */
+function test_nat_mapping() {
+    if (typeof RTCPeerConnection === 'undefined') {
+        // WebRTC is disabled in this browser. peer.js reports 'browser-incompatible' for
+        // the node's peer, and the network status becomes 'offline'.
+        conduitNetwork.mapping = 'unknown';
+        return;
+    }
+
+    conduitNetwork.mapping = 'testing';
+    const peerConnection = new RTCPeerConnection({
+        iceServers: conduitNetwork.MAPPING_TEST_STUN_URL_ARRAY.map(function (url) { return {urls: url}; })
+    });
+
+    // Maps 'raddr:rport' of a local socket to the Set of its public 'address:port' pairs.
+    // Browsers that hide local addresses report raddr 0.0.0.0, which puts every socket in one entry.
+    const public_table = {};
+
+    // Local UDP sockets, from the host candidates. With hidden local addresses, two public pairs
+    // in one entry of public_table identify the mapping only when the node has one socket.
+    let host_count = 0;
+
+    function finish(complete) {
+        if (peerConnection.signalingState === 'closed') {
+            // Finished already
+            return;
+        }
+        clearTimeout(timeoutId);
+        peerConnection.close();
+
+        const pair_count_array = Object.values(public_table).map(function (pair_set) { return pair_set.size; });
+        conduitNetwork.mapping =
+            pair_count_array.some(function (count) { return count > 1; }) ? ((('0.0.0.0:0' in public_table) && host_count > 1) ? 'unknown' : 'dependent') :
+            (complete && pair_count_array.length > 0) ? 'independent' :
+            'unknown';
+        conduitNetwork.log('NAT mapping:', conduitNetwork.mapping);
+        report_all_reachability();
+    }
+
+    peerConnection.addEventListener('icecandidate', function (event) {
+        if (! event.candidate) {
+            // Gathering is complete
+            finish(true);
+            return;
+        }
+
+        // RFC 5245 candidate-attribute:
+        // foundation component transport priority address port "typ" type ["raddr" address "rport" port] ...
+        const part = event.candidate.candidate.split(' ');
+        const raddr_index = part.indexOf('raddr');
+        if (part[7] === 'host' && part[2].toLowerCase() === 'udp' && part[4].indexOf(':') === -1) {
+            // An IPv4 address or a hidden '.local' name
+            ++host_count;
+        } else if (part[7] === 'srflx' && part[4].indexOf(':') === -1 && raddr_index !== -1) {
+            const base = part[raddr_index + 1] + ':' + part[raddr_index + 3];
+            (public_table[base] = public_table[base] || new Set()).add(part[4] + ':' + part[5]);
         }
     });
-    window.addEventListener('pagehide', releaseAll);
+
+    const timeoutId = setTimeout(function () { finish(false); }, conduitNetwork.MAPPING_TEST_TIMEOUT_SECONDS * 1000);
+
+    // A data channel makes the offer request ICE candidates
+    peerConnection.createDataChannel('mapping');
+    peerConnection.createOffer().then(function (offer) {
+        return peerConnection.setLocalDescription(offer);
+    });
 }
 
 
@@ -1221,12 +1219,17 @@ function hosted_discovery_server(group_netid) {
    sends to a node that registers. The conduit becomes "online". */
 function receive_peer_list(conduit, peer_list) {
     conduitNetwork.log('Received peer list from discovery server:', peer_list);
+
+    // A member that is missing from the list left while this node had no registration
+    for (const node_netid of Object.keys(conduit.$member_table)) {
+        if (! peer_list.includes(node_netid)) { remove_unlinked_member(conduit, node_netid); }
+    }
+
     // Connect to all peers that we don't already know about
     for (const node_netid of peer_list) {
+        add_member(conduit, node_netid);
         if (! conduit.$peer_dataconnection_table[node_netid]) {
             connect_to_peer(conduit, node_netid);
-            // Enqueue join event for discovered peer
-            conduit.$event_queue.push({type: 'join', node_netid: node_netid});
         }
     }
 
@@ -1267,13 +1270,10 @@ function connect_to_peer(conduit, node_netid) {
         metadata: { conduit_netid: conduit.netid }
     });
 
-    conduit.$peer_dataconnection_table[node_netid] = connection;
-    connection.on('data', makeMessageHandler(conduit, node_netid));
-    connection.on('close', makeCloseHandler(conduit, node_netid));
-    connection.on('error', makeErrorHandler(conduit, node_netid));
-
     if (conduit.$kind === 'node') {
-        connection.on('open', makeNodeOpenHandler(conduit));
+        register_node_link(conduit, node_netid, connection);
+    } else {
+        register_group_link(conduit, node_netid, connection);
     }
 
     return connection;
@@ -1297,7 +1297,19 @@ function launch_discovery_server(conduit, group_netid, callback) {
 
     const server = {
         peer: new Peer(netid_to_peerid(group_netid)),
-        client_table: {}
+        group_netid: group_netid,
+
+        // Maps the netid of each registered node to its connection, or to null for this node
+        client_table: {},
+
+        // Maps the netid of a registered remote node to its most recent 'report' message
+        report_table: {},
+
+        // Joining nodes whose connection to this server did not open
+        failed_join_count: 0,
+
+        // The netid of the node that this server sent a 'handoff' message, or null
+        handoff_netid: null
     };
 
     // True after 'open' or the first error has reported the result to the callback
@@ -1352,25 +1364,222 @@ function launch_discovery_server(conduit, group_netid, callback) {
         release_discovery_server(group_netid);
     });
 
-    server.peer.on('connection', function(connection) {
-        connection.on('open', function() {
-            // Send the new client the list of OTHER client netids
-            connection.send(Object.keys(server.client_table));
-
-            // Record this peer to send to others in the future (use netid as key)
-            server.client_table[peerid_to_netid(connection.peer)] = connection;
-        });
-
-        connection.on('close', function() {
-            // The client left, so clean up
-            delete server.client_table[peerid_to_netid(connection.peer)];
-        });
-
-        connection.on('error', function(err) {
-            conduitNetwork.log('Discovery server client connection error:', err);
-            delete server.client_table[peerid_to_netid(connection.peer)];
-        });
+    server.peer.on('connection', function (connection) {
+        register_discovery_client(server, group_netid, connection);
     });
+}
+
+
+/* Handles a connection from a joining node to the discovery server `server` on this node.
+
+   Protocol on the connection, after it opens:
+   - server to node `{type: 'peer_list', peer_list}`: the netids of the other registered nodes
+   - node to server `{type: 'report', mapping, link_failures, handed_off, hidden}`: on open, and after each change
+   - server to node `{type: 'handoff'}`: asks the node to become the discovery server
+   - node to server `{type: 'handoff_accept'}`: the server then releases the group ID, which
+     closes every client connection; the node volunteers when its connection closes
+   - node to server `{type: 'handoff_decline'}`: from a hidden page, after a report; the server
+     chooses again
+   - node to server `{type: 'relay', to, packet}` and server to node `{type: 'relay', from, packet}`:
+     a serialized message between members without an open direct connection
+   - server to node `{type: 'join', node_netid}` and `{type: 'leave', node_netid}`: registrations
+     of other nodes */
+function register_discovery_client(server, group_netid, connection) {
+    const node_netid = peerid_to_netid(connection.peer);
+
+    if (node_netid === conduitNetwork.node_netid) {
+        // An offer that this node sent to the group ID before it registered. The signalling
+        // server stored the offer and delivered it after the registration. This node registered directly.
+        connection.close();
+        return;
+    }
+
+    // A failed join is evidence that this node is a poor discovery server. A node that
+    // registered through another connection abandoned this one, which is no evidence.
+    watch_connection(connection, conduitNetwork.DISCOVERY_CONNECTION_TIMEOUT_SECONDS, function () {
+        const registered = server.client_table[node_netid];
+        if (hosted_discovery_server(group_netid) === server && ! (registered && registered.open)) {
+            ++server.failed_join_count;
+            evaluate_handoff(group_netid);
+        }
+    });
+
+    connection.on('open', function () {
+        // An earlier connection of the same node can still be registered, so the list excludes the node
+        connection.send({type: 'peer_list', peer_list: other_client_list(server, node_netid)});
+        server.client_table[node_netid] = connection;
+        announce_membership(server, 'join', node_netid);
+    });
+
+    connection.on('data', function (message) {
+        if (message.type === 'relay') {
+            if (hosted_discovery_server(group_netid) === server) {
+                deliver_relay(server, group_netid, node_netid, message.to, message.packet);
+            }
+        } else if (message.type === 'report') {
+            server.report_table[node_netid] = message;
+            evaluate_handoff(group_netid);
+        } else if (message.type === 'handoff_accept') {
+            if (node_netid === server.handoff_netid && hosted_discovery_server(group_netid) === server) {
+                const conduit = find_group_conduit(group_netid);
+                if (conduit) {
+                    conduit.$handed_off = true;
+                    conduit.$diagnostic.handoff = 'given';
+                }
+                conduitNetwork.log(`Handed off the discovery server for "<code>${group_netid}</code>" to "<code>${node_netid}</code>"`);
+                release_discovery_server(group_netid);
+            }
+        } else if (message.type === 'handoff_decline') {
+            if (node_netid === server.handoff_netid) {
+                // The node's report before this message excludes it from the next choice
+                server.handoff_netid = null;
+                evaluate_handoff(group_netid);
+            }
+        } else {
+            throw new Error('Illegal discovery message type: ' + message.type);
+        }
+    });
+
+    function removeClient() {
+        if (server.client_table[node_netid] !== connection) {
+            // An abandoned connection of a node that registered through another connection
+            return;
+        }
+
+        delete server.client_table[node_netid];
+        delete server.report_table[node_netid];
+        announce_membership(server, 'leave', node_netid);
+        if (server.handoff_netid === node_netid) {
+            // The node left before it accepted, so ask the next best node
+            server.handoff_netid = null;
+            evaluate_handoff(group_netid);
+        }
+    }
+
+    connection.on('close', removeClient);
+    connection.on('error', function (err) {
+        conduitNetwork.log('Discovery server client connection error:', err);
+        removeClient();
+    });
+}
+
+
+/* Handles a message from the discovery server on the discovery connection of `conduit`.
+   See register_discovery_client() for the protocol. */
+function receive_discovery_message(conduit, dataconnection, message) {
+    if (message.type === 'relay') {
+        receive_relayed(conduit, message.from, message.packet);
+    } else if (message.type === 'join' || message.type === 'leave') {
+        receive_membership(conduit, message.type, message.node_netid);
+    } else if (message.type === 'peer_list') {
+        receive_peer_list(conduit, message.peer_list);
+    } else if (message.type === 'handoff') {
+        if (document.visibilityState === 'hidden') {
+            // Only a visible page hosts a discovery server. The report tells the server that
+            // this page is hidden before the decline asks the server to choose again.
+            report_reachability(conduit);
+            dataconnection.send({type: 'handoff_decline'});
+        } else {
+            // The server releases the group ID when it receives the acceptance,
+            // and the close of this connection then starts the takeover
+            conduit.$handoff_accepted = true;
+            dataconnection.send({type: 'handoff_accept'});
+        }
+    } else {
+        throw new Error('Illegal discovery message type: ' + message.type);
+    }
+}
+
+
+/* An open group conduit on this node for `group_netid`, or undefined */
+function find_group_conduit(group_netid) {
+    for (const conduitRef of conduitNetwork.open_conduits) {
+        const conduit = conduitRef.deref();
+        if (conduit && conduit.netid === group_netid && conduit.$status !== 'closed') {
+            return conduit;
+        }
+    }
+    return undefined;
+}
+
+
+/* Lower is a better discovery server. An observed failure to connect outweighs the
+   mapping, which only predicts failures. */
+function reachability_score(mapping, failure_count) {
+    return ((failure_count > 0) ? 2 : 0) + ((mapping === 'dependent') ? 1 : 0);
+}
+
+
+/* Sends the reachability of `conduit` to its discovery server. The discovery server
+   on this node receives it directly. */
+function report_reachability(conduit) {
+    if (conduit.$kind !== 'group' || conduit.$status === 'closed') {
+        return;
+    }
+
+    if (hosted_discovery_server(conduit.netid)) {
+        evaluate_handoff(conduit.netid);
+        return;
+    }
+
+    const dataconnection = conduit.$discovery_dataconnection;
+    if (dataconnection && dataconnection.open) {
+        dataconnection.send({
+            type: 'report',
+            mapping: conduitNetwork.mapping,
+            link_failures: conduit.$diagnostic.link_failures,
+            handed_off: conduit.$handed_off,
+            hidden: document.visibilityState === 'hidden'
+        });
+    }
+}
+
+
+/* Reports the reachability of every group conduit, and evaluates the discovery
+   servers on this node that have no conduit on this node */
+function report_all_reachability() {
+    for (const conduitRef of conduitNetwork.open_conduits) {
+        const conduit = conduitRef.deref();
+        if (conduit) {
+            report_reachability(conduit);
+        }
+    }
+    for (const group_netid of Object.keys(conduitNetwork.discovery_server_table)) {
+        evaluate_handoff(group_netid);
+    }
+}
+
+
+/* Sends a 'handoff' message to the registered node that is the best discovery server, when
+   it is better than this node. A node that handed off, whose page is hidden, or whose mapping
+   test has not finished, is never chosen.
+   The server makes one handoff request at a time. */
+function evaluate_handoff(group_netid) {
+    const server = hosted_discovery_server(group_netid);
+    if (! server || server.handoff_netid !== null) {
+        return;
+    }
+
+    const own_conduit = find_group_conduit(group_netid);
+    let best_netid = null;
+    let best_score = reachability_score(conduitNetwork.mapping, server.failed_join_count + (own_conduit ? own_conduit.$diagnostic.link_failures : 0));
+
+    for (const node_netid of Object.keys(server.report_table)) {
+        const report = server.report_table[node_netid];
+        const score = reachability_score(report.mapping, report.link_failures);
+        // A node without a mapping result has not shown that it is a good discovery server
+        if (server.client_table[node_netid].open && ! ['untested', 'testing'].includes(report.mapping) &&
+            ! report.handed_off && ! report.hidden && score < best_score) {
+            best_netid = node_netid;
+            best_score = score;
+        }
+    }
+
+    if (best_netid !== null) {
+        conduitNetwork.log(`Asking "<code>${best_netid}</code>" to take over the discovery server for "<code>${group_netid}</code>"`);
+        server.handoff_netid = best_netid;
+        server.client_table[best_netid].send({type: 'handoff'});
+    }
 }
 
 
@@ -1405,26 +1614,31 @@ function handle_network_reconnection() {
 }
 
 
-/* A node conduit has a single connection, and is "online" while that connection is open */
-function makeNodeOpenHandler(conduit) {
-    return function () {
+/* Registers the single connection of the node conduit `conduit` to the node `node_netid`.
+   The conduit is "online" while that connection is open, and "closed" after the connection
+   closes or fails. */
+function register_node_link(conduit, node_netid, dataconnection) {
+    conduit.$peer_dataconnection_table[node_netid] = dataconnection;
+    dataconnection.on('data', makeMessageHandler(conduit, node_netid));
+    dataconnection.on('open', function () {
         if (conduit.$status === 'pending') {
             conduit.$status = 'online';
             conduit.$diagnostic.online_time = performance.now();
         }
-    };
-}
-
-
-function makeErrorHandler(conduit, node_netid) {
-    return function(err) {
-        conduitNetwork.log('Peer connection error:', err, 'for peer:', node_netid);
+    });
+    dataconnection.on('close', function () {
         delete conduit.$peer_dataconnection_table[node_netid];
-        if (conduit.$kind === 'node') {
-            // A node conduit closes when its single connection fails
+        if (conduit.$status !== 'closed') {
+            // conduit_close() pushed the 'leave' event already
+            conduit.$event_queue.push({type: 'leave', node_netid: node_netid});
             conduit.$status = 'closed';
         }
-    };
+    });
+    dataconnection.on('error', function (err) {
+        conduitNetwork.log('Peer connection error:', err, 'for peer:', node_netid);
+        delete conduit.$peer_dataconnection_table[node_netid];
+        conduit.$status = 'closed';
+    });
 }
 
 
@@ -1439,39 +1653,19 @@ function makeMessageHandler(conduit, node_netid) {
 }
 
 
-function makeCloseHandler(conduit, node_netid) {
-    return function() {
-        delete conduit.$peer_dataconnection_table[node_netid];
-        conduit.$event_queue.push({type: 'leave', node_netid: node_netid});
-        if (conduit.$kind === 'node') {
-            // A node conduit closes when the other node closes its single connection
-            conduit.$status = 'closed';
-        }
-    };
-}
-
-
 function peerid_to_netid(peerid) {
     try {
-        // Reverse the transformation from netid_to_peerid
-        let encoded = peerid;
-        
+        // Reverse the transformation from netid_to_peerid.
         // Remove the 'q' prefix if it was added
-        if (encoded.startsWith('q') && encoded.length > 1 && /^[0-9]/.test(encoded.charAt(1))) {
-            encoded = encoded.substring(1);
-        }
-        
-        // Restore base64 format
-        const base64 = encoded
+        const encoded = (peerid.startsWith('q') && /^[0-9]/.test(peerid.charAt(1))) ? peerid.substring(1) : peerid;
+
+        // Restore base64 format, then decode and extract netid
+        const combined = atob(encoded
             .replace(/-/g, '+')     // Restore + from -
             .replace(/_/g, '/')     // Restore / from _
-            + '==='.substring(0, (4 - encoded.length % 4) % 4); // Add padding
-        
-        // Decode and extract netid
-        const combined = atob(base64);
-        const netid = combined.substring(0, combined.length - conduitNetwork.game_uuid.length);
-        
-        return netid;
+            + '==='.substring(0, (4 - encoded.length % 4) % 4)); // Add padding
+
+        return combined.substring(0, combined.length - conduitNetwork.game_uuid.length);
     } catch {
         // If decoding fails, fall back to stored netid
         return conduitNetwork.node_netid || '';

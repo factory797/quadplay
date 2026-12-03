@@ -15,6 +15,7 @@ This includes the contents of:
 - [`quadplay-browser-touch.js`](../console/quadplay-browser-touch.js)
 - [`quadplay-network.js`](../console/quadplay-network.js)
 - [`quadplay-conduit.js`](../console/quadplay-conduit.js)
+- [`quadplay-conduit-diagnostic.js`](../console/quadplay-conduit-diagnostic.js)
 - [`quadplay-serialize.js`](../console/quadplay-serialize.js)
 - [`quadplay-midi.js`](../console/quadplay-midi.js)
 - [`quadplay.js`](../console/quadplay.js)

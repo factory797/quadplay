@@ -5051,7 +5051,12 @@ The functions in the conduit API are:
   `elapsed_seconds`    | Time from `make_conduit()` to `get_conduit_diagnostic_code()` (maximum 63)
   `peer_count`         | Number of other nodes that the conduit knows (maximum 63)
   `open_peer_count`    | Number of those nodes with an open connection (maximum 63)
-  `browser`            | `"Chrome"`, `"Firefox"`, `"Safari"`, `"Edge"`, or `"Browser"`
+  `member_count`       | Number of other nodes in the group. The discovery server relays messages to the members without an open connection (maximum 63)
+  `mapping`            | `"independent"` if this node's NAT uses the same public address and port for every destination, `"dependent"` if it changes them for each destination, `"unknown"` if the test was inconclusive, or `"untested"` or `"testing"`
+  `link_failures`      | Number of the conduit's connections to other nodes that did not open after six seconds (maximum 7)
+  `failed_joins`       | Number of joining nodes whose connection to this node's discovery server did not open after four seconds (maximum 7)
+  `handoff`            | `"given"` if this node handed off the discovery server to another node, `"received"` if it took over the discovery server by a handoff, or `"none"`
+  `browser`          | `"Chrome"`, `"Firefox"`, `"Safari"`, `"Edge"`, or `"Browser"`
   `mobile`             | `true` on a phone or tablet
   `quadplay_version`   | Version of quadplay✜ on the node
   `game_version`       | First 12 characters of the game's version

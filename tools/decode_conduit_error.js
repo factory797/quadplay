@@ -1,6 +1,6 @@
-// Entry script of `tools/decode_conduit_error`, which passes it to centroid after console/quadplay-conduit.js. Prints the values
+// Entry script of `tools/decode_conduit_error`, which passes it to centroid after console/quadplay-conduit.js and console/quadplay-conduit-diagnostic.js. Prints the values
 // that decode_conduit_diagnostic_code() unpacks from the code on the command line, one `name: value` line for each.
-// quadplay-conduit.js is the single definition of the code layout.
+// quadplay-conduit-diagnostic.js is the single definition of the code layout.
 
 "use strict";
 
@@ -16,7 +16,7 @@
     const field = conduitNetwork.decode_conduit_diagnostic_code(code);
     if (field === undefined) {
         process.stderr.write("decode_conduit_error: \"" + code + "\" is not a conduit diagnostic code. It was mistyped, or it has " +
-                             "a layout that this version of quadplay-conduit.js does not decode.\n");
+                             "a layout that this version of quadplay-conduit-diagnostic.js does not decode.\n");
         process.exit(1);
     }
 

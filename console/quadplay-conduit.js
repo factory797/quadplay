@@ -40,6 +40,9 @@ const conduitNetwork = {
     // to open a WebRTC connection to itself.
     discovery_server_table: {},
 
+    // True after init() has registered the page visibility listeners, which persist across reset_conduits()
+    page_listener_registered: false,
+
     // Queue of functions to execute when the peer comes online
     // Usually contains only one function (from make_conduit calls during startup)
     work_queue: [],
@@ -121,6 +124,7 @@ conduitNetwork.init = function init(node_netid) {
     conduitNetwork.node_netid = node_netid;
     conduitNetwork.game_uuid = ' '  + ((gameURL.startsWith('quad://')) ? location.href : '') + gameURL;
     conduitNetwork.peer = new Peer(netid_to_peerid(node_netid));
+    register_page_listeners();
     conduitNetwork.diagnostic.init_time = performance.now();
     conduitNetwork.diagnostic.open_time = null;
 
@@ -751,7 +755,7 @@ const DIAGNOSTIC_FIELD_ARRAY = Object.freeze([
 
     // Times this node volunteered as the discovery server, and the most recent result
     {name: 'takeover_attempts', bits: 3},
-    {name: 'takeover_result', bits: 3, values: ['none', 'created', 'unavailable-id', 'network', 'other']},
+    {name: 'takeover_result', bits: 3, values: ['none', 'created', 'unavailable-id', 'network', 'other', 'hidden']},
 
     // True when this node is the discovery server
     {name: 'discovery_server', bits: 1, values: DIAGNOSTIC_BOOLEAN},
@@ -1156,6 +1160,55 @@ function connect_to_discovery_server(conduit, group_netid) {
 }
 
 
+/* Unregisters and destroys the discovery server that this node hosts for `group_netid`.
+   Destroying the peer closes the discovery connection of every remote client, and each of
+   them then looks for the next discovery server. Connections between nodes stay open. */
+function release_discovery_server(group_netid) {
+    const server = conduitNetwork.discovery_server_table[group_netid];
+    const registered_here = conduitNetwork.node_netid in server.client_table;
+
+    // The entry goes first so that the 'disconnected' handler of the server ignores its destruction
+    delete conduitNetwork.discovery_server_table[group_netid];
+    server.peer.destroy();
+
+    // A conduit on this node that registered directly has no connection to
+    // close, so start its search for the next discovery server here.
+    for (const conduitRef of conduitNetwork.open_conduits) {
+        const conduit = conduitRef.deref();
+        if (registered_here && conduit && conduit.netid === group_netid && conduit.$status !== 'closed') {
+            connect_to_discovery_server(conduit, group_netid);
+        }
+    }
+}
+
+
+/* Releases every discovery server on this node when the page becomes hidden or is
+   unloaded. A hidden page can be suspended. iOS Safari fires 'visibilitychange' before it
+   suspends a page, and fires it only then. A closed page closes its signalling socket, which
+   releases its IDs. A suspended page keeps the socket open. 'pagehide' covers navigation
+   and the back-forward cache. */
+function register_page_listeners() {
+    if (conduitNetwork.page_listener_registered) {
+        return;
+    }
+    conduitNetwork.page_listener_registered = true;
+
+    function releaseAll() {
+        for (const group_netid of Object.keys(conduitNetwork.discovery_server_table)) {
+            conduitNetwork.log(`Released discovery server for "<code>${group_netid}</code>" because the page is hidden`);
+            release_discovery_server(group_netid);
+        }
+    }
+
+    document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') {
+            releaseAll();
+        }
+    });
+    window.addEventListener('pagehide', releaseAll);
+}
+
+
 /* The discovery server for `group_netid` that this node hosts and that is registered
    with the signalling server, or undefined. */
 function hosted_discovery_server(group_netid) {
@@ -1231,6 +1284,15 @@ function connect_to_peer(conduit, node_netid) {
    attempt has either failed or succeeded, `callback(created)` is called once. `created`
    is true when this node became the discovery server. */
 function launch_discovery_server(conduit, group_netid, callback) {
+    if (document.visibilityState === 'hidden') {
+        // The browser can suspend a hidden page at any time. A suspended discovery server
+        // keeps the group ID and does not answer joining nodes, so a hidden page never
+        // volunteers. The conduit continues to look for a discovery server on another node.
+        conduit.$diagnostic.takeover_result = 'hidden';
+        if (callback) { callback(false); }
+        return;
+    }
+
     conduitNetwork.log(`Attempting to create discovery server for "<code>${group_netid}</code>"`);
 
     const server = {
@@ -1245,10 +1307,15 @@ function launch_discovery_server(conduit, group_netid, callback) {
         void peerjs_id;
         reported = true;
 
-        if (conduit.$status === 'closed') {
-            // The conduit closed or the network reset while this server was registering.
-            // Release the group ID so that the next node to volunteer receives it.
+        if (conduit.$status === 'closed' || document.visibilityState === 'hidden') {
+            // The conduit closed, the network reset, or the page became hidden while this
+            // server was registering. Release the group ID so that the next node to volunteer receives it.
             server.peer.destroy();
+            if (conduit.$status !== 'closed') {
+                // The conduit of the hidden page continues to look for a discovery server
+                conduit.$diagnostic.takeover_result = 'hidden';
+                if (callback) { callback(false); }
+            }
             return;
         }
 
@@ -1282,18 +1349,7 @@ function launch_discovery_server(conduit, group_netid, callback) {
         // Stop hosting. Destroying the peer closes the connection of every remote client,
         // and each of them then looks for the next discovery server.
         conduitNetwork.log(`Discovery server for "<code>${group_netid}</code>" lost the signalling server`);
-        const registered_here = conduitNetwork.node_netid in server.client_table;
-        delete conduitNetwork.discovery_server_table[group_netid];
-        server.peer.destroy();
-
-        // A conduit on this node that registered directly has no connection to
-        // close, so start its search for the next discovery server here.
-        for (const conduitRef of conduitNetwork.open_conduits) {
-            const conduit = conduitRef.deref();
-            if (registered_here && conduit && conduit.netid === group_netid && conduit.$status !== 'closed') {
-                connect_to_discovery_server(conduit, group_netid);
-            }
-        }
+        release_discovery_server(group_netid);
     });
 
     server.peer.on('connection', function(connection) {

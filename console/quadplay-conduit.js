@@ -67,6 +67,11 @@ const conduitNetwork = {
     // netid. These are delayed until conduit_listen() is called to create the appropriate conduit.
     listen_queue: [],
 
+    // The connections that this node opened with peer.connect(). When an offer arrives from a
+    // node to which this node has its own offer, register_incoming_connection() identifies
+    // that offer with this set.
+    offered_dataconnection_set: new WeakSet(),
+
     // Configurable logging function
     log: console.log,
 
@@ -110,6 +115,12 @@ const conduitNetwork = {
     // DISCOVERY_SERVER_DEFERRED_DELAY_SECONDS so that a failure, which is evidence, outweighs
     // a 'dependent' mapping, which is a prediction.
     DISCOVERY_SERVER_FAILED_DELAY_SECONDS: 3.0,
+
+    // Time after a member of the group opens a connection to a node that has not registered,
+    // during which that node leaves the group ID to the member. The discovery server hands off
+    // to the member in this time, which takes three messages on open connections and one
+    // registration with the signalling server.
+    PROBE_HANDOFF_SECONDS: 4,
 
     // quadplayStorage key of the network on which this node failed as the discovery server
     FAILED_SERVER_STORAGE_KEY: 'conduitFailedServerNetwork',
@@ -384,6 +395,15 @@ function create_conduit(netid) {
         // True after this conduit accepted a handoff and before its discovery connection
         // closes. The close means that the discovery server released the group ID.
         $handoff_accepted: false,
+
+        // group: the `probe` value of the 'handoff' message that this conduit accepted. True when
+        // the discovery server chose this node because it reached a node that failed to join.
+        $handoff_probe: false,
+
+        // group: performance.now() of the most recent open of a direct connection while this
+        // conduit was 'pending', or null. A member of the group opens a connection to a
+        // 'pending' conduit when the discovery server probes it.
+        $reached_time: null,
 
         // History reported by get_conduit_diagnostic_code()
         $diagnostic: make_conduit_diagnostic()
@@ -666,7 +686,23 @@ function register_incoming_connection(peerjs_dataconnection) {
         return;
     }
     
-    console.assert(! target_conduit.$peer_dataconnection_table[from_netid]);
+    const existing = target_conduit.$peer_dataconnection_table[from_netid];
+    if (existing && ! existing.open && conduitNetwork.offered_dataconnection_set.has(existing)) {
+        // The two nodes offered to each other at the same time: a probe, and the first connection
+        // of a node that registered late. Both keep the offer of the node with the lower netid
+        //. peer.js reports a 'webrtc' error on the node's peer for a connection that
+        // closes during negotiation, and that error resets every conduit. So neither node
+        // closes a connection here.
+        if (conduitNetwork.node_netid < from_netid) {
+            // This node's offer stays. The other node closes the incoming connection when it opens.
+            return;
+        }
+        existing.on('open', function () { existing.close(); });
+    }
+
+    // Any other earlier connection to `from_netid` ended on that node, which then offered
+    // again. register_group_link() replaces it.
+    add_member(target_conduit, from_netid);
     register_group_link(target_conduit, from_netid, peerjs_dataconnection);
 }
 
@@ -690,18 +726,24 @@ function remove_member(conduit, node_netid) {
 }
 
 
-/* Registers a direct connection between the group conduit `conduit` and the member `node_netid`.
+/* Registers a direct connection between the group conduit `conduit` and the node `node_netid`.
+   The node is a member from the time that the connection opens. The caller adds a node that is
+   a member before then: a node in a peer list, and a node that offered the connection. A probe
+   connection adds the node only when it opens.
    A node that leaves the group closes its open connections, so the close of a connection that
    had opened removes the member. A connection that fails before it opens removes only the
-   connection, and the member then receives messages through the discovery server. */
+   connection, and a member then receives messages through the discovery server. */
 function register_group_link(conduit, node_netid, dataconnection) {
     conduit.$peer_dataconnection_table[node_netid] = dataconnection;
-    add_member(conduit, node_netid);
 
     // A server 'leave' can remove the member while this connection negotiates, so 'open' adds it again
     let opened = false;
     dataconnection.on('open', function () {
         opened = true;
+        if (conduit.$status === 'pending') {
+            // A member reached this node before it registered, so expects_handoff() is true
+            conduit.$reached_time = performance.now();
+        }
         add_member(conduit, node_netid);
         flush_member_queue(conduit, node_netid);
     });
@@ -1010,7 +1052,7 @@ function connect_to_discovery_server(conduit, group_netid) {
             }
 
             ++diagnostic.takeover_attempts;
-            launch_discovery_server(conduit, group_netid, callback);
+            launch_discovery_server(conduit, group_netid, false, callback);
         },
         // Wait a random amount of time before volunteering, since
         // every node in the network is going to try to reconnect and then set up
@@ -1122,9 +1164,11 @@ function connect_to_discovery_server(conduit, group_netid) {
         if (conduit.$handoff_accepted) {
             // The discovery server released the group ID for this node. Volunteer
             // without the random delay, and then register with the result.
+            const probe_chosen = conduit.$handoff_probe;
             conduit.$handoff_accepted = false;
+            conduit.$handoff_probe = false;
             ++diagnostic.takeover_attempts;
-            launch_discovery_server(conduit, group_netid, function (created) {
+            launch_discovery_server(conduit, group_netid, probe_chosen, function (created) {
                 if (created) {
                     diagnostic.handoff = 'received';
                 }
@@ -1375,6 +1419,7 @@ function connect_to_peer(conduit, node_netid) {
         reliable: true,
         metadata: { conduit_netid: conduit.netid }
     });
+    conduitNetwork.offered_dataconnection_set.add(connection);
 
     if (conduit.$kind === 'node') {
         register_node_link(conduit, node_netid, connection);
@@ -1386,15 +1431,34 @@ function connect_to_peer(conduit, node_netid) {
 }
 
 
+/* True while a member of the group that reached the group conduit `conduit` before it
+   registered can receive the discovery server by a handoff. The node leaves the group ID to
+   that member for this time. */
+function expects_handoff(conduit) {
+    return conduit.$status === 'pending' && conduit.$reached_time !== null &&
+        performance.now() - conduit.$reached_time < conduitNetwork.PROBE_HANDOFF_SECONDS * 1000;
+}
+
+
 /* Helper function to launch a discovery server for the given group netid. After the
    attempt has either failed or succeeded, `callback(created)` is called once. `created`
-   is true when this node became the discovery server. */
-function launch_discovery_server(conduit, group_netid, callback) {
+   is true when this node became the discovery server. `probe_chosen` is true when this
+   node accepted a handoff that followed a probe. */
+function launch_discovery_server(conduit, group_netid, probe_chosen, callback) {
+    console.assert(typeof probe_chosen === 'boolean', 'launch_discovery_server() needs probe_chosen');
     if (document.visibilityState === 'hidden') {
         // The browser can suspend a hidden page at any time. A suspended discovery server
         // keeps the group ID and does not answer joining nodes, so a hidden page never
         // volunteers. The conduit continues to look for a discovery server on another node.
         conduit.$diagnostic.takeover_result = 'hidden';
+        if (callback) { callback(false); }
+        return;
+    }
+
+    if (expects_handoff(conduit)) {
+        // The discovery server hands off to the member that reached this node. This node
+        // would host a discovery server that the nodes which failed to reach it cannot join.
+        conduit.$diagnostic.takeover_result = 'reached';
         if (callback) { callback(false); }
         return;
     }
@@ -1414,8 +1478,17 @@ function launch_discovery_server(conduit, group_netid, callback) {
         // Joining nodes whose connection to this server did not open
         failed_join_count: 0,
 
+        // Maps the netid of a node whose join failed, and that has not registered since, to true.
+        // The server hands off to a client that reaches such a node.
+        failed_join_table: {},
+
         // The netid of the node that this server sent a 'handoff' message, or null
-        handoff_netid: null
+        handoff_netid: null,
+
+        // True when the previous discovery server handed off to this node because this node
+        // reached a node that failed to join. That evidence outranks the score, which is a
+        // prediction, so evaluate_handoff() leaves this server in place.
+        probe_chosen: probe_chosen
     };
 
     // True after 'open' or the first error has reported the result to the callback
@@ -1425,13 +1498,15 @@ function launch_discovery_server(conduit, group_netid, callback) {
         void peerjs_id;
         reported = true;
 
-        if (conduit.$status === 'closed' || document.visibilityState === 'hidden') {
-            // The conduit closed, the network reset, or the page became hidden while this
-            // server was registering. Release the group ID so that the next node to volunteer receives it.
+        const hidden = document.visibilityState === 'hidden';
+        if (conduit.$status === 'closed' || hidden || expects_handoff(conduit)) {
+            // The conduit closed, the network reset, the page became hidden, or a member reached
+            // this node while this server was registering. Release the group ID so that the next
+            // node to volunteer receives it.
             server.peer.destroy();
             if (conduit.$status !== 'closed') {
-                // The conduit of the hidden page continues to look for a discovery server
-                conduit.$diagnostic.takeover_result = 'hidden';
+                // The conduit continues to look for a discovery server on another node
+                conduit.$diagnostic.takeover_result = hidden ? 'hidden' : 'reached';
                 if (callback) { callback(false); }
             }
             return;
@@ -1481,7 +1556,8 @@ function launch_discovery_server(conduit, group_netid, callback) {
    Protocol on the connection, after it opens:
    - server to node `{type: 'peer_list', peer_list}`: the netids of the other registered nodes
    - node to server `{type: 'report', mapping, link_failures, handed_off, hidden}`: on open, and after each change
-   - server to node `{type: 'handoff'}`: asks the node to become the discovery server
+   - server to node `{type: 'handoff', probe}`: asks the node to become the discovery server.
+     `probe` is true when the request follows a 'reached' message from the node.
    - node to server `{type: 'handoff_accept'}`: the server then releases the group ID, which
      closes every client connection; the node volunteers when its connection closes
    - node to server `{type: 'handoff_decline'}`: from a hidden page, after a report; the server
@@ -1489,7 +1565,11 @@ function launch_discovery_server(conduit, group_netid, callback) {
    - node to server `{type: 'relay', to, packet}` and server to node `{type: 'relay', from, packet}`:
      a serialized message between members without an open direct connection
    - server to node `{type: 'join', node_netid}` and `{type: 'leave', node_netid}`: registrations
-     of other nodes */
+     of other nodes
+   - server to node `{type: 'probe', node_netid}`: `node_netid` failed to join; the node tries a
+     direct connection to it
+   - node to server `{type: 'reached', node_netid}`: the direct connection of the node to
+     `node_netid` is open; the server hands off to the first node that reports */
 function register_discovery_client(server, group_netid, connection) {
     const node_netid = peerid_to_netid(connection.peer);
 
@@ -1500,8 +1580,8 @@ function register_discovery_client(server, group_netid, connection) {
         return;
     }
 
-    // A failed join is evidence that this node is a poor discovery server. A node that
-    // registered through another connection abandoned this one, which is no evidence.
+    // A failed join is a failure between this node and the joining node. A node that
+    // registered through another connection abandoned this one, which is no failure.
     watch_connection(connection, conduitNetwork.DISCOVERY_CONNECTION_TIMEOUT_SECONDS, function () {
         const registered = server.client_table[node_netid];
         if (hosted_discovery_server(group_netid) === server && ! (registered && registered.open)) {
@@ -1514,7 +1594,7 @@ function register_discovery_client(server, group_netid, connection) {
                 conduitNetwork.log(`Released the discovery server for "<code>${group_netid}</code>" because no node reached it`);
                 release_discovery_server(group_netid);
             } else {
-                evaluate_handoff(group_netid);
+                start_probe(server, node_netid);
             }
         }
     });
@@ -1523,6 +1603,7 @@ function register_discovery_client(server, group_netid, connection) {
         // An earlier connection of the same node can still be registered, so the list excludes the node
         connection.send({type: 'peer_list', peer_list: other_client_list(server, node_netid)});
         server.client_table[node_netid] = connection;
+        delete server.failed_join_table[node_netid];
         announce_membership(server, 'join', node_netid);
     });
 
@@ -1549,6 +1630,13 @@ function register_discovery_client(server, group_netid, connection) {
                 // The node's report before this message excludes it from the next choice
                 server.handoff_netid = null;
                 evaluate_handoff(group_netid);
+            }
+        } else if (message.type === 'reached') {
+            // The first report for a node whose join failed starts the handoff. A later report,
+            // and a report for the probe of an earlier discovery server, change nothing.
+            if (hosted_discovery_server(group_netid) === server && server.handoff_netid === null &&
+                server.failed_join_table[message.node_netid] && accepts_handoff(server, node_netid)) {
+                request_handoff(server, node_netid, true);
             }
         } else {
             throw new Error('Illegal discovery message type: ' + message.type);
@@ -1597,11 +1685,69 @@ function receive_discovery_message(conduit, dataconnection, message) {
         } else {
             // The server releases the group ID when it receives the acceptance,
             // and the close of this connection then starts the takeover
+            console.assert(typeof message.probe === 'boolean', 'handoff message without probe');
             conduit.$handoff_accepted = true;
+            conduit.$handoff_probe = message.probe;
             dataconnection.send({type: 'handoff_accept'});
         }
+    } else if (message.type === 'probe') {
+        probe_node(conduit, message.node_netid);
     } else {
         throw new Error('Illegal discovery message type: ' + message.type);
+    }
+}
+
+
+/* Records that `node_netid` failed to join the discovery server `server`, and asks each client
+   that can receive a handoff to try a direct connection to that node. The server hands off to
+   the first client that sends 'reached'. */
+function start_probe(server, node_netid) {
+    server.failed_join_table[node_netid] = true;
+    for (const client_netid of Object.keys(server.client_table)) {
+        // accepts_handoff() requires an open registration, and the registration of `node_netid`
+        // is closed, so every probe goes to another node
+        if (accepts_handoff(server, client_netid)) {
+            server.client_table[client_netid].send({type: 'probe', node_netid: node_netid});
+        }
+    }
+}
+
+
+/* Tries a direct connection from the group conduit `conduit` to `node_netid`, a node that
+   failed to join the discovery server. Sends 'reached' to the discovery server when the
+   connection is open. The discovery server then hands off to this node, so that the next
+   offer of `node_netid` to the group ID arrives at a node that it reaches. */
+function probe_node(conduit, node_netid) {
+    if (node_netid === conduitNetwork.node_netid) {
+        throw new Error('Illegal probe of this node from the discovery server');
+    }
+
+    if (conduit.$status === 'closed' || conduitNetwork.status !== 'online') {
+        // peer.connect() requires the signalling server. The discovery server sends another
+        // probe when `node_netid` fails to join again.
+        return;
+    }
+
+    // The discovery server probes a registered client, and the peer list is its first message
+    console.assert(conduit.$status === 'online', 'probe on a conduit that has no peer list');
+
+    function reportReached() {
+        // The discovery server can move while the connection negotiates. A discovery server
+        // without a failed join of `node_netid` ignores the report, and sends its own probe
+        // when that node fails to join it.
+        const discovery_dataconnection = conduit.$discovery_dataconnection;
+        if (conduit.$status !== 'closed' && discovery_dataconnection && discovery_dataconnection.open) {
+            discovery_dataconnection.send({type: 'reached', node_netid: node_netid});
+        }
+    }
+
+    const existing = conduit.$peer_dataconnection_table[node_netid];
+    if (existing && existing.open) {
+        reportReached();
+    } else {
+        // A connection that is negotiating reports when it opens. Each probe of that connection
+        // adds one report, and the discovery server acts on the first.
+        (existing || connect_to_peer(conduit, node_netid)).on('open', reportReached);
     }
 }
 
@@ -1665,35 +1811,56 @@ function report_all_reachability() {
 }
 
 
+/* True when the discovery server `server` can hand off to its client `node_netid`: the
+   connection of the client is open, and its most recent report says that its conduit did
+   not hand off and that its page is visible. */
+function accepts_handoff(server, node_netid) {
+    const connection = server.client_table[node_netid];
+    const report = server.report_table[node_netid];
+    return Boolean(connection && connection.open && report && ! report.handed_off && ! report.hidden);
+}
+
+
+/* Sends a 'handoff' message from the discovery server `server` to its client `node_netid`.
+   `probe` is true when the client reached a node that failed to join, and false when the
+   client has the best score. The server makes one handoff request at a time. The request
+   ends when the client accepts, declines, or leaves. */
+function request_handoff(server, node_netid, probe) {
+    console.assert(server.handoff_netid === null, 'a handoff request is outstanding');
+    conduitNetwork.log(`Asking "<code>${node_netid}</code>" to take over the discovery server for "<code>${server.group_netid}</code>"`);
+    server.handoff_netid = node_netid;
+    server.client_table[node_netid].send({type: 'handoff', probe: probe});
+}
+
+
 /* Sends a 'handoff' message to the registered node that is the best discovery server, when
    it is better than this node. A node that handed off, whose page is hidden, or whose mapping
-   test has not finished, is never chosen.
-   The server makes one handoff request at a time. */
+   test has not finished, is never chosen. The scores stay the same after a failed join. The
+   server then hands off to a client that reaches the joining node (start_probe). A server
+   that a probe chose stays, because a client with a better score did not reach the joining
+   node. */
 function evaluate_handoff(group_netid) {
     const server = hosted_discovery_server(group_netid);
-    if (! server || server.handoff_netid !== null) {
+    if (! server || server.handoff_netid !== null || server.probe_chosen) {
         return;
     }
 
     const own_conduit = find_group_conduit(group_netid);
     let best_netid = null;
-    let best_score = reachability_score(conduitNetwork.mapping, server.failed_join_count + (own_conduit ? own_conduit.$diagnostic.link_failures : 0));
+    let best_score = reachability_score(conduitNetwork.mapping, own_conduit ? own_conduit.$diagnostic.link_failures : 0);
 
     for (const node_netid of Object.keys(server.report_table)) {
         const report = server.report_table[node_netid];
         const score = reachability_score(report.mapping, report.link_failures);
         // A node without a mapping result has not shown that it is a good discovery server
-        if (server.client_table[node_netid].open && ! ['untested', 'testing'].includes(report.mapping) &&
-            ! report.handed_off && ! report.hidden && score < best_score) {
+        if (accepts_handoff(server, node_netid) && ! ['untested', 'testing'].includes(report.mapping) && score < best_score) {
             best_netid = node_netid;
             best_score = score;
         }
     }
 
     if (best_netid !== null) {
-        conduitNetwork.log(`Asking "<code>${best_netid}</code>" to take over the discovery server for "<code>${group_netid}</code>"`);
-        server.handoff_netid = best_netid;
-        server.client_table[best_netid].send({type: 'handoff'});
+        request_handoff(server, best_netid, false);
     }
 }
 

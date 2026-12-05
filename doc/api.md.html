@@ -5041,7 +5041,7 @@ The functions in the conduit API are:
   `discovery_attempts` | Number of attempts to connect to the group's discovery server (maximum 15)
   `discovery_timeouts` | Number of those attempts that were not open after four seconds (maximum 7)
   `takeover_attempts`  | Number of times this node volunteered as the group's discovery server (maximum 7)
-  `takeover_result`    | `"created"` if this node became the discovery server, `"unavailable-id"` if another node already was, `"hidden"` if this node did not volunteer because its page was hidden, another PeerJS error type, or `"none"`
+  `takeover_result`    | `"created"` if this node became the discovery server, `"unavailable-id"` if another node already was, `"hidden"` if this node did not volunteer because its page was hidden, `"reached"` if it did not volunteer because another node of the group had just connected to it, another PeerJS error type, or `"none"`
   `discovery_server`   | `true` if this node is the group's discovery server
   `ice_state`          | WebRTC ICE connection state of the most recent discovery attempt, or `"none"`
   `ice_host`, `ice_srflx`, `ice_relay` | `true` if this node gathered a WebRTC ICE candidate of that type

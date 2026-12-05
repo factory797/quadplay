@@ -61,7 +61,7 @@ const DIAGNOSTIC_FIELD_ARRAY = Object.freeze([
 
     // Times this node volunteered as the discovery server, and the most recent result
     {name: 'takeover_attempts', bits: 3},
-    {name: 'takeover_result', bits: 3, values: ['none', 'created', 'unavailable-id', 'network', 'other', 'hidden']},
+    {name: 'takeover_result', bits: 3, values: ['none', 'created', 'unavailable-id', 'network', 'other', 'hidden', 'reached']},
 
     // True when this node is the discovery server
     {name: 'discovery_server', bits: 1, values: DIAGNOSTIC_BOOLEAN},

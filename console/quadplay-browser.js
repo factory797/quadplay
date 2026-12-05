@@ -391,7 +391,13 @@ function deviceControlGetDisplay() {
 window.AudioContext = window.AudioContext || window.webkitAudioContext;
 console.assert(window.AudioContext);
 let volumeLevel = parseFloat(quadplayStorage.getItem('volumeLevel') || '1');
-document.getElementById('volumeSlider').value = Math.round(volumeLevel * 100);
+
+// Largest volumeLevel, at the right end of the volume slider
+const VOLUME_LEVEL_MAX = 2;
+
+// The slider position is sqrt(volumeLevel), each normalized to its range, so that the
+// slider is less sensitive at low volume. volumeLevel stays linear gain.
+document.getElementById('volumeSlider').value = Math.round(Math.sqrt(volumeLevel / VOLUME_LEVEL_MAX) * parseInt(document.getElementById('volumeSlider').max));
 try {
     audioContext = new AudioContext({
         latencyHint: 'interactive',
@@ -411,7 +417,8 @@ try {
 }
 
 function onVolumeChange() {
-    volumeLevel = parseInt(document.getElementById('volumeSlider').value) / 100;
+    const volumeSlider = document.getElementById('volumeSlider');
+    volumeLevel = VOLUME_LEVEL_MAX * Math.pow(parseInt(volumeSlider.value) / parseInt(volumeSlider.max), 2);
     quadplayStorage.setItem('volumeLevel', '' + volumeLevel);
     audioContext.gainNode.gain.value = 0.2 * volumeLevel;
 }

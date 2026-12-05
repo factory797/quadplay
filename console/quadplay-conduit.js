@@ -49,6 +49,10 @@ const conduitNetwork = {
     // so it volunteers as the discovery server later than other nodes.
     mapping: 'untested',
 
+    // Server reflexive public IPv4 address from test_nat_mapping(), or null. With `mapping`,
+    // it identifies the network of this node for the record of a failure as the discovery server.
+    public_address: null,
+
     // Queue of functions to execute when the peer comes online
     // Usually contains only one function (from make_conduit calls during startup)
     work_queue: [],
@@ -100,6 +104,15 @@ const conduitNetwork = {
     // handed off the discovery server, so that other nodes win the takeover. Larger than
     // DISCOVERY_SERVER_TAKEOVER_MAX_DELAY_SECONDS so that the two delay ranges do not overlap.
     DISCOVERY_SERVER_DEFERRED_DELAY_SECONDS: 2.0,
+
+    // Added to the volunteer delay of a node whose network is the recorded network of its
+    // failure as the discovery server. Equal to DISCOVERY_SERVER_TAKEOVER_MAX_DELAY_SECONDS +
+    // DISCOVERY_SERVER_DEFERRED_DELAY_SECONDS so that a failure, which is evidence, outweighs
+    // a 'dependent' mapping, which is a prediction.
+    DISCOVERY_SERVER_FAILED_DELAY_SECONDS: 3.0,
+
+    // quadplayStorage key of the network on which this node failed as the discovery server
+    FAILED_SERVER_STORAGE_KEY: 'conduitFailedServerNetwork',
 
     // A connection between two nodes of a group that is not open after this time counts as
     // a link failure in the reachability report of the conduit. The connection stays, so a slow
@@ -354,6 +367,13 @@ function create_conduit(netid) {
         // connection in $peer_dataconnection_table receives messages through the discovery server.
         $member_table: {},
 
+        // Serialized messages from conduit_send() while the conduit is 'pending', in send order
+        $send_queue: [],
+
+        // group: maps the netid of a member to the serialized messages that have no path to
+        // that member yet, in send order
+        $member_queue_table: {},
+
         // Defined by connect_to_discovery_server to abstract the many cases where discovery fails
         $discovery_error_callback: null,
 
@@ -460,7 +480,10 @@ conduitNetwork.conduit_listen = function conduit_listen(new_conduit_handler) {
 conduitNetwork.conduit_send = function conduit_send(conduit, message) {
     const packet = serialize(message, quadplaySerializeTransform);
     for (const target of Array.isArray(conduit) ? conduit : [conduit]) {
-        if (target.$kind === 'group') {
+        if (target.$status === 'pending') {
+            // Sent when the conduit becomes 'online'
+            target.$send_queue.push(packet);
+        } else if (target.$kind === 'group') {
             send_to_group(target, packet);
         } else {
             // The single connection of a node conduit
@@ -661,6 +684,7 @@ function add_member(conduit, node_netid) {
 function remove_member(conduit, node_netid) {
     if (conduit.$status !== 'closed' && conduit.$member_table[node_netid]) {
         delete conduit.$member_table[node_netid];
+        delete conduit.$member_queue_table[node_netid];
         conduit.$event_queue.push({type: 'leave', node_netid: node_netid});
     }
 }
@@ -679,6 +703,7 @@ function register_group_link(conduit, node_netid, dataconnection) {
     dataconnection.on('open', function () {
         opened = true;
         add_member(conduit, node_netid);
+        flush_member_queue(conduit, node_netid);
     });
     dataconnection.on('data', makeMessageHandler(conduit, node_netid));
 
@@ -706,29 +731,64 @@ function register_group_link(conduit, node_netid, dataconnection) {
    direct connection to the member, or through the discovery server. */
 function send_to_group(conduit, packet) {
     const relay_netid_array = [];
+    const relay_open = has_relay_path(conduit);
     for (const node_netid of Object.keys(conduit.$member_table)) {
         const dataconnection = conduit.$peer_dataconnection_table[node_netid];
-        if (dataconnection && dataconnection.open) {
+        const member_queue = conduit.$member_queue_table[node_netid];
+        if (member_queue) {
+            // Earlier messages to this member wait for a path, so this one waits behind them
+            member_queue.push(packet);
+        } else if (dataconnection && dataconnection.open) {
             dataconnection.send(packet);
-        } else {
+        } else if (relay_open) {
             relay_netid_array.push(node_netid);
+        } else {
+            // The discovery server is moving or reconnecting, so the relay has no path
+            conduit.$member_queue_table[node_netid] = [packet];
         }
     }
 
-    if (relay_netid_array.length === 0) {
+    if (relay_netid_array.length > 0) {
+        send_relay(conduit, relay_netid_array, packet);
+    }
+}
+
+
+/* True when the group conduit `conduit` can send through its discovery server */
+function has_relay_path(conduit) {
+    const discovery_dataconnection = conduit.$discovery_dataconnection;
+    return Boolean(hosted_discovery_server(conduit.netid)) || Boolean(discovery_dataconnection && discovery_dataconnection.open);
+}
+
+
+/* Sends `packet` to the members in `to_netid_array` through the discovery server. Requires has_relay_path(conduit). */
+function send_relay(conduit, to_netid_array, packet) {
+    const server = hosted_discovery_server(conduit.netid);
+    if (server) {
+        deliver_relay(server, conduit.netid, conduitNetwork.node_netid, to_netid_array, packet);
+    } else {
+        conduit.$discovery_dataconnection.send({type: 'relay', to: to_netid_array, packet: packet});
+    }
+}
+
+
+/* Sends the queued messages of the member `node_netid` in order, on the open direct connection
+   or through the discovery server. Keeps the queue while neither path exists. */
+function flush_member_queue(conduit, node_netid) {
+    const member_queue = conduit.$member_queue_table[node_netid];
+    if (! member_queue) {
         return;
     }
 
-    const server = hosted_discovery_server(conduit.netid);
-    const discovery_dataconnection = conduit.$discovery_dataconnection;
-    if (server) {
-        deliver_relay(server, conduit.netid, conduitNetwork.node_netid, relay_netid_array, packet);
-    } else if (discovery_dataconnection && discovery_dataconnection.open) {
-        discovery_dataconnection.send({type: 'relay', to: relay_netid_array, packet: packet});
+    const dataconnection = conduit.$peer_dataconnection_table[node_netid];
+    if (dataconnection && dataconnection.open) {
+        for (const packet of member_queue) { dataconnection.send(packet); }
+    } else if (has_relay_path(conduit)) {
+        for (const packet of member_queue) { send_relay(conduit, [node_netid], packet); }
     } else {
-        // The discovery server is moving or reconnecting, so the relay has no path
-        conduitNetwork.log('Dropped a relayed message because the conduit has no discovery server connection');
+        return;
     }
+    delete conduit.$member_queue_table[node_netid];
 }
 
 
@@ -785,7 +845,13 @@ function announce_membership(server, type, node_netid) {
 /* Applies a 'join' or 'leave' announcement from the discovery server to `conduit`. A member
    with an open direct connection stays until that connection closes. */
 function receive_membership(conduit, type, node_netid) {
-    ((type === 'join') ? add_member : remove_unlinked_member)(conduit, node_netid);
+    if (type === 'join') {
+        add_member(conduit, node_netid);
+        // The member is registered with the discovery server, so the relay delivers to it
+        flush_member_queue(conduit, node_netid);
+    } else {
+        remove_unlinked_member(conduit, node_netid);
+    }
 }
 
 
@@ -951,7 +1017,8 @@ function connect_to_discovery_server(conduit, group_netid) {
         // its own server when that fails. This reduces the contention for the takeover.
         // A node that is a poor discovery server waits longer, so that other nodes win.
         (Math.random() * conduitNetwork.DISCOVERY_SERVER_TAKEOVER_MAX_DELAY_SECONDS +
-         ((conduitNetwork.mapping === 'dependent' || conduit.$handed_off) ? conduitNetwork.DISCOVERY_SERVER_DEFERRED_DELAY_SECONDS : 0)) * 1000);
+         ((conduitNetwork.mapping === 'dependent' || conduit.$handed_off) ? conduitNetwork.DISCOVERY_SERVER_DEFERRED_DELAY_SECONDS : 0) +
+         (has_failed_server_record() ? conduitNetwork.DISCOVERY_SERVER_FAILED_DELAY_SECONDS : 0)) * 1000);
     }
 
     /* Re-attempt to connect to the discovery server, which may be on this node now */
@@ -1148,6 +1215,7 @@ function test_nat_mapping() {
     }
 
     conduitNetwork.mapping = 'testing';
+    conduitNetwork.public_address = null;
     const peerConnection = new RTCPeerConnection({
         iceServers: conduitNetwork.MAPPING_TEST_STUN_URL_ARRAY.map(function (url) { return {urls: url}; })
     });
@@ -1169,6 +1237,10 @@ function test_nat_mapping() {
         peerConnection.close();
 
         const pair_count_array = Object.values(public_table).map(function (pair_set) { return pair_set.size; });
+
+        // Every pair is 'address:port' with an IPv4 address. A 'dependent' NAT gives several ports for one address.
+        const pair_array = Object.values(public_table).flatMap(function (pair_set) { return Array.from(pair_set); });
+        conduitNetwork.public_address = (pair_array.length > 0) ? pair_array[0].split(':')[0] : null;
         conduitNetwork.mapping =
             pair_count_array.some(function (count) { return count > 1; }) ? ((('0.0.0.0:0' in public_table) && host_count > 1) ? 'unknown' : 'dependent') :
             (complete && pair_count_array.length > 0) ? 'independent' :
@@ -1207,6 +1279,32 @@ function test_nat_mapping() {
 }
 
 
+/* The network of this node as a string of its public address and mapping, or null while
+   test_nat_mapping() has not finished */
+function current_network() {
+    if (['untested', 'testing'].includes(conduitNetwork.mapping)) {
+        return null;
+    }
+    return conduitNetwork.public_address + ' ' + conduitNetwork.mapping;
+}
+
+
+/* Records the current network as a network on which this node failed as the discovery server */
+function record_failed_server() {
+    const network = current_network();
+    if (network !== null) {
+        quadplayStorage.setItem(conduitNetwork.FAILED_SERVER_STORAGE_KEY, network);
+    }
+}
+
+
+/* True when this node failed as the discovery server on its current network */
+function has_failed_server_record() {
+    const network = current_network();
+    return (network !== null) && (quadplayStorage.getItem(conduitNetwork.FAILED_SERVER_STORAGE_KEY) === network);
+}
+
+
 /* The discovery server for `group_netid` that this node hosts and that is registered
    with the signalling server, or undefined. */
 function hosted_discovery_server(group_netid) {
@@ -1239,6 +1337,14 @@ function receive_peer_list(conduit, peer_list) {
         conduit.$diagnostic.online_time = performance.now();
     }
     conduitNetwork.log('Conduit status changed to online. Connected to', peer_list.length, 'peers');
+
+    // The nodes in the peer list are registered with the discovery server, so the relay delivers to them
+    for (const node_netid of peer_list) {
+        flush_member_queue(conduit, node_netid);
+    }
+    for (const packet of conduit.$send_queue.splice(0)) {
+        send_to_group(conduit, packet);
+    }
 }
 
 
@@ -1400,7 +1506,16 @@ function register_discovery_client(server, group_netid, connection) {
         const registered = server.client_table[node_netid];
         if (hosted_discovery_server(group_netid) === server && ! (registered && registered.open)) {
             ++server.failed_join_count;
-            evaluate_handoff(group_netid);
+            const remote_netid_array = Object.keys(server.client_table).filter(function (netid) { return netid !== conduitNetwork.node_netid; });
+            if (remote_netid_array.length === 0) {
+                // Every joining node failed to reach this server. evaluate_handoff() chooses only
+                // among nodes that reached it, so releasing the group ID starts a new takeover.
+                record_failed_server();
+                conduitNetwork.log(`Released the discovery server for "<code>${group_netid}</code>" because no node reached it`);
+                release_discovery_server(group_netid);
+            } else {
+                evaluate_handoff(group_netid);
+            }
         }
     });
 
@@ -1624,6 +1739,8 @@ function register_node_link(conduit, node_netid, dataconnection) {
         if (conduit.$status === 'pending') {
             conduit.$status = 'online';
             conduit.$diagnostic.online_time = performance.now();
+            // Messages from conduit_send() while 'pending', in send order
+            for (const packet of conduit.$send_queue.splice(0)) { dataconnection.send(packet); }
         }
     });
     dataconnection.on('close', function () {

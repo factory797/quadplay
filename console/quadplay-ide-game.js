@@ -310,8 +310,8 @@ function onExportDialogOK() {
 }
 
 
-// Post an export request with the extra request fields. Call onError with the parsed
-// error response when the server refuses.
+// Post an export request with the extra request fields. On an error response, call
+// onError with the parsed response.
 function postExport(target, fields, onError) {
     showWaitDialog('Exporting game...');
     postToServer(

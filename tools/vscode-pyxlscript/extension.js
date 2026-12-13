@@ -72,7 +72,7 @@ class Connection {
         }
     }
 
-    // Route a notification to the handler, refuse a request of the server, and settle the request that a response answers
+    // Route a notification to the handler, answer a request from the server with a method-not-found error, and settle the request that a response answers
     /** @param {any} message */
     dispatch(message) {
         if (message.method !== undefined) {

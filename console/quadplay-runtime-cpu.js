@@ -2214,8 +2214,10 @@ function $hash(d) {
 
         // Near integers, FNV sometimes does a bad job because it doesn't
         // mix the low bits enough. XOR with some well-distributed
-        // bits
-        hval ^= ($fract($Math.sin(d * 10) * 1e6) * 0xffffffff) | 0;
+        // bits. Keep only the bits of sin() at or above 2^-20, so that a
+        // one-ulp difference in sin() between JavaScript engines changes
+        // the hash for about one input in 2^33.
+        hval ^= ($fract($Math.sin(d * 10)) * 0x100000) | 0;
     }
     
     // Force to unsigned 32-bit

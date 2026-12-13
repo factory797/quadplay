@@ -1,0 +1,10 @@
+#!/bin/sh
+
+# Find a suitable Python interpreter
+if command -v python3 > /dev/null ; then
+   exec python3 "$(dirname $0)/install-vscode.py" "$@"
+fi
+
+echo "The pyxlscript installer requires Python 3.9 or newer to be installed on your system." >&2
+
+exit 2

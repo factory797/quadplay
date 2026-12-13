@@ -2468,7 +2468,7 @@ function onGIFCaptureKeyDown(event) {
 }
 
 
-if (useIDE) { ace.config.set('basePath', 'ace/'); }
+if (useIDE) { ace.config.set('basePath', 'vendor/ace/'); }
 const jsCode = document.getElementById('jsCode') && useIDE && ace.edit(document.getElementById('jsCode'));
 const editorStatusBar = document.getElementById('editorStatusBar');
 const aceEditor = useIDE ? ace.edit('ace') : null;
@@ -4766,13 +4766,13 @@ function onActivatePage() {
     }
 
     if (editableProject && useIDE && isQuadserver) {
-        if (document.getElementById('restartOnFocusEnabled').checked) {
-            onRestartButton();
-        } else if (emulatorMode === 'stop') {
+        if (emulatorMode === 'stop') {
             // Regained focus while stopped and in the IDE. Reload in case
             // anything changed on disk
             console.log('Reloading because the browser regained focus in the IDE.');
             loadGameAndConfigureUI(window.gameURL, null, true);
+        } else if (document.getElementById('restartOnFocusEnabled').checked) {
+            onRestartButton();
         }
     }
 }

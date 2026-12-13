@@ -3946,22 +3946,36 @@ shift+browser reload button, or remove `&fastReload=1` from the URL.
 
 ### Visual Studio Code
 
-Visual Studio Code natively supports the `.json` files. To configure it with
-PyxlScript file support as well:
+Visual Studio Code natively supports the `.json` files. The optional quadplay
+extension adds PyxlScript support as well: syntax highlighting, automatic
+indenting, and help from the quadplay language server (`tools/lsp/lsp_server`
+in your quadplay folder), which provides completion, hover, signature help, go
+to definition, find references, rename, document symbols, and error
+diagnostics. You do not need it to make games with quadplay.
+
+The extension installs no AI features. quadplay's AI support is entirely in
+Claude Code, through the [Claude Code](#advancedtools/claudecode) plugin.
+Visual Studio Code's own chat and agent
+features read the extension's error diagnostics from the Problems panel, as
+they do for any other language.
+
+To install the extension:
 
 1. Run Visual Studio Code
 2. Press F1 and type `install code` and then press enter
-3. Open a terminal and change directory to `quadplay/tools`
-4. At the command line, run `code --install-extension vscode-pyxlscript.vsix`
-5. In the Visual Studio Code settings, set `pyxlscript.quadplayFolder` to your quadplay folder
+3. At the command line, run `tools/install-vscode` in your quadplay folder, or
+   `tools\install-vscode.cmd` on Windows
 
-The extension highlights PyxlScript and starts the quadplay language server
-(`tools/lsp/lsp_server` in that folder), which provides completion, hover,
-signature help, go to definition, find references, rename, document symbols, and
-error diagnostics.
+The installer sets the extension to use the quadplay folder that it is in. If
+you move your quadplay folder, run the installer again.
 
 
 ### Vim
+
+The optional PyxlScript mode for Vim adds syntax highlighting, automatic
+indenting, and recognition of `.pyxl` files. It does not start the quadplay
+language server, so it provides no completion, help, or error diagnostics;
+[Neovim](#advancedtools/neovim) adds those. It installs no AI features.
 
 To install the PyxlScript mode for Vim, you'll need to modify your .vimrc.
 
@@ -3973,14 +3987,17 @@ call dein#add("path/to/quadplay/tools/vim-pyxlscript-syntax", {'frozen':1})
 
 If you want to directly copy the files into your ~/.vim directory, make sure you copy (or symlink) all the files into the corresponding directories like they structured in the plugin.
 
-[`pyxlscript.vim`](../tools/pyxlscript.vim)
+[`vim-pyxlscript-syntax`](../tools/vim-pyxlscript-syntax)
 
 
 ### Neovim
 
 Neovim 0.12.6 or later has a language client built in, so it can use the
 language server described above without a plugin. The Vim syntax files
-above also work in Neovim.
+above also work in Neovim. This optional configuration gives Neovim the
+language server's completion, hover, signature help, go to definition, find
+references, rename, document symbols, and error diagnostics. It installs no AI
+features.
 
 Put the following in your `init.lua`, and replace both
 `/path/to/quadplay` with the absolute path of your quadplay
@@ -4012,6 +4029,13 @@ happens, `:checkhealth vim.lsp` shows whether the server is running.
 
 ### Emacs
 
+The optional PyxlScript mode for Emacs adds syntax highlighting, automatic
+indenting, and a swatch of the color behind each `#` color literal. Its
+indenting and editing commands come from the Python mode of Emacs, and the
+swatches come from `rainbow-mode`, a Free Software Foundation package included
+in `tools`. It does not start the quadplay language server. It installs no AI
+features.
+
 To install the PyxlScript mode for Emacs, add the following lines to
 your `~/.emacs` file:
 
@@ -4037,6 +4061,12 @@ the one element that will probably confuse your syntax highlighter.
 
 ### Claude Code
 
+The optional quadplay plugin for Claude Code gives Claude Code the quadplay
+language server. With it, Claude catches the mistakes in its own edits to your
+quadplay game and finds your game's functions, variables, and modes. The plugin
+adds no AI of its own: the AI is Claude Code itself, which you install
+separately. It works on macOS, with quadplay installed.
+
 Paste these two lines into Claude Code, in the terminal,
 the desktop app, or the VS Code extension:
 
@@ -4045,7 +4075,8 @@ the desktop app, or the VS Code extension:
 /plugin install pyxlscript-lsp@quadplay
 ```
 
-When Claude Code will ask once for your quadplay folder after this installation.
+When Claude Code asks for your quadplay folder, choose it. You only do
+this once.
 
 
 ### Command-Line Tools

@@ -401,7 +401,7 @@ class UpdateThread(threading.Thread):
 update_thread = None
 
 
-# Workaround on Windows/Chrome for WebWorker error "refused to execute script from '...js' because its MIME type ('text/plain') is not executable."
+# Workaround: Windows Chrome does not execute a WebWorker script served with MIME type 'text/plain'
 SimpleHTTPRequestHandler.extensions_map['.js'] = 'application/javascript'
 
 ##############################################################################
